@@ -102,7 +102,7 @@ describe("handoff client state boundary", () => {
     });
   });
 
-  it("limits saved text without dropping valid navigation state", () => {
+  it("limits saved text and preserves valid navigation tabs", () => {
     const result = validateHandoffClientState({
       draft: "x".repeat(8_001),
       selectedID: "e".repeat(201),
@@ -114,5 +114,6 @@ describe("handoff client state boundary", () => {
       selectedID: "e".repeat(200),
       mobileTab: "queue",
     });
+    expect(validateHandoffClientState({ mobileTab: "people" })?.mobileTab).toBe("people");
   });
 });

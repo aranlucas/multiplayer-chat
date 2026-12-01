@@ -65,7 +65,11 @@ describe("room Durable Object runtime", () => {
     const reconnected = await participant("second");
     const snapshot = reconnected.messages.find((message) => message.type === "snapshot");
     expect(snapshot?.type).toBe("snapshot");
-    expect(snapshot?.room.title).toBe("Synthetic collaborative room");
+    expect(snapshot?.room).toMatchObject({
+      title: "Synthetic collaborative room",
+      repository: "aranlucas/multiplayer-chat",
+      branch: "main",
+    });
     expect(snapshot?.participants.map((person) => person.id).toSorted()).toEqual([
       "first",
       "second",

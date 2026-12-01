@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { RoomContext } from "@/server/agent-room-core";
-import { validateHandoffClientState } from "@/shared/handoff";
 import { roomContext, TestRoom, simulationEnv } from "@test/server/fixtures/room";
 import { deferred } from "@test/server/fixtures/deferred";
 import { sealGitHubCredential } from "@/server/github-auth";
@@ -352,19 +351,5 @@ describe("pull request lifecycle", () => {
       text: "@maintainer created pull request #43 because #42 is no longer open",
       url: "https://github.com/owner/repo/pull/43",
     });
-  });
-});
-
-describe("preview handoff client state", () => {
-  it("keeps the brief tab through redeem instead of collapsing it to transcript", () => {
-    expect(validateHandoffClientState({ draft: "unsent", mobileTab: "brief" })).toEqual({
-      draft: "unsent",
-      selectedID: undefined,
-      mobileTab: "brief",
-    });
-
-    for (const mobileTab of ["people", "queue", "transcript"] as const) {
-      expect(validateHandoffClientState({ mobileTab })?.mobileTab).toBe(mobileTab);
-    }
   });
 });
