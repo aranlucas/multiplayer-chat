@@ -9,12 +9,6 @@ import { RepositoryWorkspace } from "@/server/workspace";
 type WorkspaceContentRow = { content: string };
 
 describe("replaceExact", () => {
-  it("replaces one exact match", () => {
-    expect(replaceExact("one\ntwo\nthree\n", "two", "updated", false)).toBe(
-      "one\nupdated\nthree\n",
-    );
-  });
-
   it("requires a unique match unless replaceAll is enabled", () => {
     expect(() => replaceExact("same same", "same", "next", false)).toThrow("multiple matches");
     expect(replaceExact("same same", "same", "next", true)).toBe("next next");

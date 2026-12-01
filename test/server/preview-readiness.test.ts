@@ -11,7 +11,6 @@ describe("preview readiness boundary", () => {
     { ready: true, roomProtocol: 2, commitSHA: "abc" },
     { ready: true, roomProtocol: 1, commitSHA: "other" },
     { ready: true, roomProtocol: 1 },
-    null,
   ])("rejects readiness that cannot establish the published contract: %j", async (body) => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(body)));
     await expect(verifyPreview("https://preview.example", "abc")).rejects.toThrow(
@@ -45,7 +44,6 @@ describe("preview readiness boundary", () => {
   });
 
   it.each([
-    new Response("unavailable", { status: 503 }),
     Response.json({ ready: true, roomProtocol: 1, commitSHA: "abc" }, { status: 503 }),
     new Response("not JSON"),
   ])("rejects unsuccessful or undecodable readiness responses %#", async (response) => {

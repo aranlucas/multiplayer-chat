@@ -23,7 +23,7 @@ const options = {
   revision,
   identity: { id: "person-1", name: "QA", role: "maintainer" as const, color: "blue" },
   draft: "Keep this unsent draft",
-  mobileTab: "transcript" as const,
+  mobileTab: "brief" as const,
   selectedID: "event-1",
 };
 
@@ -60,7 +60,7 @@ describe("preview handoff", () => {
       clientState: {
         draft: options.draft,
         selectedID: options.selectedID,
-        mobileTab: options.mobileTab,
+        mobileTab: "brief",
       },
     });
     await act(async () => {
@@ -91,17 +91,6 @@ describe("preview handoff", () => {
     act(() => result.current.retry());
     await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2));
     expect(result.current.error).toBeUndefined();
-  });
-
-  it("keeps the brief tab in the transferred client state", async () => {
-    const fetcher = vi.fn<typeof fetch>().mockReturnValue(new Promise(() => {}));
-    vi.stubGlobal("fetch", fetcher);
-    renderHook(() => usePreviewHandoff({ ...options, mobileTab: "brief" }));
-    await waitFor(() => expect(fetcher).toHaveBeenCalledOnce());
-    const init = fetcher.mock.calls[0][1];
-    expect(JSON.parse(z.string().parse(init?.body))).toMatchObject({
-      clientState: { mobileTab: "brief" },
-    });
   });
 
   it("does not transfer again when already on the preview origin", async () => {
