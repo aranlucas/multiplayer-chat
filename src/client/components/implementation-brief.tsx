@@ -54,12 +54,9 @@ export function ImplementationBrief({
   mobile = false,
 }: ImplementationBriefProps) {
   const [editing, setEditing] = useState(false);
-  const [addingDecision, setAddingDecision] = useState(false);
   const [objective, setObjective] = useState(brief.objective);
-  const [constraints, setConstraints] = useState(brief.constraints.join("\n"));
-  const [validation, setValidation] = useState(brief.validation.join("\n"));
-  const [decision, setDecision] = useState("");
-  const [rationale, setRationale] = useState("");
+  const [constraints, setConstraints] = useState(() => brief.constraints.join("\n"));
+  const [validation, setValidation] = useState(() => brief.validation.join("\n"));
 
   function beginEditing() {
     setObjective(brief.objective);
@@ -79,16 +76,6 @@ export function ImplementationBrief({
       })
     ) {
       setEditing(false);
-    }
-  }
-
-  function saveDecision(event: FormEvent) {
-    event.preventDefault();
-
-    if (onDecision(decision.trim(), rationale.trim() || undefined, selectedEventID)) {
-      setDecision("");
-      setRationale("");
-      setAddingDecision(false);
     }
   }
 
@@ -177,6 +164,43 @@ export function ImplementationBrief({
         onResolveReview={onResolveReview}
       />
 
+      <Decisions
+        decisions={decisions}
+        canEdit={canEdit}
+        selectedEventID={selectedEventID}
+        onSelectEvent={onSelectEvent}
+        onDecision={onDecision}
+      />
+    </section>
+  );
+}
+
+function Decisions({
+  decisions,
+  canEdit,
+  selectedEventID,
+  onSelectEvent,
+  onDecision,
+}: Pick<
+  ImplementationBriefProps,
+  "decisions" | "canEdit" | "selectedEventID" | "onSelectEvent" | "onDecision"
+>) {
+  const [addingDecision, setAddingDecision] = useState(false);
+  const [decision, setDecision] = useState("");
+  const [rationale, setRationale] = useState("");
+
+  function saveDecision(event: FormEvent) {
+    event.preventDefault();
+
+    if (onDecision(decision.trim(), rationale.trim() || undefined, selectedEventID)) {
+      setDecision("");
+      setRationale("");
+      setAddingDecision(false);
+    }
+  }
+
+  return (
+    <>
       <div className="decision-heading">
         <strong>Decisions</strong>
         {canEdit && !addingDecision ? (
@@ -253,7 +277,7 @@ export function ImplementationBrief({
         ))}
         {!decisions.length ? <p className="empty-copy">No decisions recorded yet.</p> : null}
       </div>
-    </section>
+    </>
   );
 }
 
@@ -267,40 +291,6 @@ function ReviewPanel({
   ImplementationBriefProps,
   "brief" | "canEdit" | "onStartReview" | "onReviewComment" | "onResolveReview"
 >) {
-  const [feedback, setFeedback] = useState("");
-  const [error, setError] = useState<string | undefined>();
-
-  function saveComment(event: FormEvent) {
-    event.preventDefault();
-    const text = feedback.trim();
-
-    if (!text) {
-      setError("Write feedback before commenting.");
-
-      return;
-    }
-
-    if (onReviewComment(text)) {
-      setFeedback("");
-      setError(undefined);
-    }
-  }
-
-  function resolve(outcome: "approved" | "changes_requested") {
-    const comment = feedback.trim();
-
-    if (outcome === "changes_requested" && !comment) {
-      setError("Describe the changes you are requesting.");
-
-      return;
-    }
-
-    if (onResolveReview(outcome, comment || undefined)) {
-      setFeedback("");
-      setError(undefined);
-    }
-  }
-
   return (
     <div className="brief-review">
       <div className="review-heading">
@@ -318,37 +308,11 @@ function ReviewPanel({
           </button>
         </div>
       ) : brief.review.status === "in_review" ? (
-        <form className="review-form" onSubmit={saveComment}>
-          <ReviewMeta brief={brief} />
-          <label>
-            Overall review
-            <textarea
-              value={feedback}
-              onChange={(event) => {
-                setFeedback(event.target.value);
-                setError(undefined);
-              }}
-              maxLength={4_000}
-              placeholder="What should change, or why is this ready?"
-            />
-          </label>
-          {error ? <small className="review-error">{error}</small> : null}
-          <div className="review-actions">
-            <button type="button" className="review-approve" onClick={() => resolve("approved")}>
-              <ThumbsUp size={12} /> Approve
-            </button>
-            <button
-              type="button"
-              className="review-request-changes"
-              onClick={() => resolve("changes_requested")}
-            >
-              <AlertTriangle size={12} /> Request changes
-            </button>
-            <button type="submit">
-              <MessageSquare size={12} /> Comment
-            </button>
-          </div>
-        </form>
+        <ReviewForm
+          brief={brief}
+          onReviewComment={onReviewComment}
+          onResolveReview={onResolveReview}
+        />
       ) : (
         <div className="review-result">
           {brief.review.status === "approved" ? (
@@ -387,6 +351,80 @@ function ReviewPanel({
         </div>
       ) : null}
     </div>
+  );
+}
+
+function ReviewForm({
+  brief,
+  onReviewComment,
+  onResolveReview,
+}: Pick<ImplementationBriefProps, "brief" | "onReviewComment" | "onResolveReview">) {
+  const [feedback, setFeedback] = useState("");
+  const [error, setError] = useState<string | undefined>();
+
+  function saveComment(event: FormEvent) {
+    event.preventDefault();
+    const text = feedback.trim();
+
+    if (!text) {
+      setError("Write feedback before commenting.");
+
+      return;
+    }
+
+    if (onReviewComment(text)) {
+      setFeedback("");
+      setError(undefined);
+    }
+  }
+
+  function resolve(outcome: "approved" | "changes_requested") {
+    const comment = feedback.trim();
+
+    if (outcome === "changes_requested" && !comment) {
+      setError("Describe the changes you are requesting.");
+
+      return;
+    }
+
+    if (onResolveReview(outcome, comment || undefined)) {
+      setFeedback("");
+      setError(undefined);
+    }
+  }
+
+  return (
+    <form className="review-form" onSubmit={saveComment}>
+      <ReviewMeta brief={brief} />
+      <label>
+        Overall review
+        <textarea
+          value={feedback}
+          onChange={(event) => {
+            setFeedback(event.target.value);
+            setError(undefined);
+          }}
+          maxLength={4_000}
+          placeholder="What should change, or why is this ready?"
+        />
+      </label>
+      {error ? <small className="review-error">{error}</small> : null}
+      <div className="review-actions">
+        <button type="button" className="review-approve" onClick={() => resolve("approved")}>
+          <ThumbsUp size={12} /> Approve
+        </button>
+        <button
+          type="button"
+          className="review-request-changes"
+          onClick={() => resolve("changes_requested")}
+        >
+          <AlertTriangle size={12} /> Request changes
+        </button>
+        <button type="submit">
+          <MessageSquare size={12} /> Comment
+        </button>
+      </div>
+    </form>
   );
 }
 

@@ -37,12 +37,12 @@ export async function runSimulatedTurn(options: SimulatedTurnOptions): Promise<v
   const delay = options.wait ?? wait;
   const searchTerm = extractSearchTerm(options.prompt);
   const workspace = await options.workspace.ensureReady();
-  const searchOutput = await options.workspace.search(searchTerm);
-  const diffOutput = await options.workspace.diff();
 
   const workspaceKind = workspace.directory.startsWith("github://")
     ? "Workers-native GitHub snapshot"
     : "Railway Sandbox";
+
+  const searchOutput = await options.workspace.search(searchTerm);
 
   const sequence: Array<SimulatedStep> = [
     {
@@ -79,7 +79,7 @@ export async function runSimulatedTurn(options: SimulatedTurnOptions): Promise<v
         tool: "bash",
         status: "completed",
         summary: "Shared Git diff inspected",
-        output: diffOutput,
+        output: await options.workspace.diff(),
       },
     },
     {
@@ -99,17 +99,16 @@ export async function runSimulatedTurn(options: SimulatedTurnOptions): Promise<v
 }
 
 export async function drainSimulatedQueue(options: SimulatedQueueOptions): Promise<void> {
-  while (true) {
-    const next = options.nextQueuedPrompt();
+  const next = options.nextQueuedPrompt();
 
-    if (!next) {
-      return;
-    }
-
-    options.consumeQueuedPrompt(next.eventID);
-    // eslint-disable-next-line no-await-in-loop -- Each queued turn must complete before consuming the next prompt.
-    await options.runTurn(next.text);
+  if (!next) {
+    return;
   }
+
+  options.consumeQueuedPrompt(next.eventID);
+  await options.runTurn(next.text);
+
+  return drainSimulatedQueue(options);
 }
 
 export function extractSearchTerm(prompt: string): string {

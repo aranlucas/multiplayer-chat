@@ -16,8 +16,10 @@ describe("validated wire boundaries", () => {
       },
     };
 
-    expect(parseJsonRecord(value)).toEqual(value);
-    expect(JSON.parse(JSON.stringify(parseJsonRecord(value)))).toEqual({
+    const record = parseJsonRecord(value);
+    expect(record).toStrictEqual(value);
+    const serialized = JSON.stringify(record);
+    expect(JSON.parse(serialized)).toStrictEqual({
       type: "future.event",
       data: { nested: [{ label: "x", enabled: true, count: 0 }], extension: null },
     });

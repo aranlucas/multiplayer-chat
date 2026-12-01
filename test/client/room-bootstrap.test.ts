@@ -92,3 +92,17 @@ it("assigns independent same-name visitors distinct identities and preserves rel
   expect(second.id).not.toBe(first.id);
   expect((await resolveRelayBootstrap()).identity).toEqual(second);
 });
+
+it.each([
+  [Response.json({ error: "Ticket expired" }, { status: 410 }), "Ticket expired"],
+  [new Response("Bad gateway", { status: 502 }), "Unable to enter the deployed room"],
+] as const)(
+  "surfaces a handoff redemption failure and keeps the ticket for retry %#",
+  async (response, message) => {
+    window.history.replaceState(null, "", `/r/${roomID}#handoff=ticket`);
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response));
+
+    await expect(resolveRelayBootstrap()).rejects.toThrow(message);
+    expect(window.location.hash).toBe("#handoff=ticket");
+  },
+);

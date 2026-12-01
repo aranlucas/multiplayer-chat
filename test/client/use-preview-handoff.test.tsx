@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { z } from "zod";
+import { deferred } from "../server/fixtures/deferred";
 import { StrictMode } from "react";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -76,6 +77,23 @@ describe("preview handoff", () => {
     vi.stubGlobal("fetch", fetcher);
     renderHook(() => usePreviewHandoff({ ...options, revision: { ...revision, activatedAt: 2 } }));
     await waitFor(() => expect(fetcher).toHaveBeenCalledOnce());
+  });
+
+  it("unlocks the composer and ignores a late response when a preview stops being ready", async () => {
+    const pending = deferred<Response>();
+    const fetcher = vi.fn<typeof fetch>().mockReturnValue(pending.promise);
+    vi.stubGlobal("fetch", fetcher);
+    const { result, rerender } = renderHook(usePreviewHandoff, { initialProps: options });
+    await waitFor(() => expect(fetcher).toHaveBeenCalledOnce());
+    rerender({ ...options, revision: { ...revision, status: "failed" } });
+    expect(result.current.transitioning).toBe(false);
+
+    await act(async () => {
+      pending.resolve(Response.json({ url: "https://preview.example/#obsolete" }));
+      await pending.promise;
+    });
+    expect(sessionStorage.getItem("relay:room-1:draft")).toBeNull();
+    expect(result.current.error).toBeUndefined();
   });
 
   it("offers a retry after a failed transfer", async () => {
