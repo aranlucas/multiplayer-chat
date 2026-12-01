@@ -59,7 +59,12 @@ export function Composer({ disabled, text, onTextChange, onSend }: ComposerProps
           value={text}
           onChange={(event) => onTextChange(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key === "Enter" && !event.shiftKey) {
+            if (
+              event.key === "Enter" &&
+              !event.shiftKey &&
+              !event.nativeEvent.isComposing &&
+              event.nativeEvent.keyCode !== 229
+            ) {
               event.preventDefault();
               submit();
             }
@@ -83,7 +88,7 @@ export function Composer({ disabled, text, onTextChange, onSend }: ComposerProps
               : ""}
           </span>
           <span>
-            <CornerDownLeft size={13} /> Enter to send
+            <CornerDownLeft size={13} /> Enter to send · Shift + Enter for a new line
           </span>
           <button
             className="send-button"
