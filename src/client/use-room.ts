@@ -9,9 +9,9 @@ export {
 } from "../shared/handoff";
 
 import { textOrFallback } from "../shared/text-fallback";
-import { z } from "zod";
+import { subscribeToRoom } from "./room-connection";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { queuedPrompts, parseServerMessage } from "../shared/protocol";
+import { queuedPrompts } from "../shared/protocol";
 import type {
   ClientMessage,
   DeliveryMode,
@@ -136,8 +136,6 @@ export function useRoom(
 ) {
   const [state, setState] = useState<RoomState>(initialState);
   const socketRef = useRef<WebSocket | null>(null);
-  const retryRef = useRef<number | null>(null);
-  const retryCountRef = useRef(0);
 
   const handleMessage = useCallback((message: ServerMessage) => {
     setState((current) => {
@@ -191,74 +189,30 @@ export function useRoom(
     });
   }, []);
 
+  const { id, name, role } = identity;
   useEffect(() => {
-    let disposed = false;
+    const subscription = subscribeToRoom(
+      roomID,
+      controlOrigin,
+      { id, name, role },
+      {
+        onSocket: (socket) => {
+          socketRef.current = socket;
+        },
+        onConnection: (connection) =>
+          setState((current) =>
+            connection === "connected"
+              ? { ...current, connection, error: undefined }
+              : { ...current, connection },
+          ),
+        onMessage: handleMessage,
+        onInvalidMessage: () =>
+          setState((current) => ({ ...current, error: "Received an unreadable room event" })),
+      },
+    );
 
-    const connect = () => {
-      const endpoint = new URL(controlOrigin);
-      const protocol = endpoint.protocol === "https:" ? "wss:" : "ws:";
-
-      const params = new URLSearchParams({
-        participant: identity.id,
-        name: identity.name,
-        role: identity.role,
-      });
-
-      const socket = new WebSocket(
-        `${protocol}//${endpoint.host}/api/rooms/${roomID}/ws?${params}`,
-      );
-
-      socketRef.current = socket;
-      setState((current) => ({
-        ...current,
-        connection: retryCountRef.current ? "reconnecting" : "connecting",
-      }));
-
-      socket.addEventListener("open", () => {
-        retryCountRef.current = 0;
-        setState((current) => ({
-          ...current,
-          connection: "connected",
-          error: undefined,
-        }));
-      });
-      socket.addEventListener("message", (event) => {
-        try {
-          handleMessage(parseServerMessage(z.string().parse(event.data)));
-        } catch {
-          setState((current) => ({
-            ...current,
-            error: "Received an unreadable room event",
-          }));
-        }
-      });
-      socket.addEventListener("close", () => {
-        if (disposed) {
-          return;
-        }
-
-        retryCountRef.current += 1;
-        setState((current) => ({ ...current, connection: "reconnecting" }));
-        retryRef.current = window.setTimeout(
-          connect,
-          Math.min(1_000 * 2 ** retryCountRef.current, 10_000),
-        );
-      });
-      socket.addEventListener("error", () => socket.close());
-    };
-
-    connect();
-
-    return () => {
-      disposed = true;
-
-      if (retryRef.current) {
-        window.clearTimeout(retryRef.current);
-      }
-
-      socketRef.current?.close(1000, "component unmounted");
-    };
-  }, [controlOrigin, handleMessage, identity.id, identity.name, identity.role, roomID]);
+    return subscription;
+  }, [controlOrigin, handleMessage, id, name, role, roomID]);
 
   const send = useCallback((message: ClientMessage) => {
     const socket = socketRef.current;

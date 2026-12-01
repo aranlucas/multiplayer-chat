@@ -1,3 +1,4 @@
+import { responseError } from "./response-error";
 import { handoffClientStateSchema, type HandoffClientState } from "../shared/handoff";
 import { textOrFallback } from "../shared/text-fallback";
 import { z } from "zod";
@@ -42,6 +43,10 @@ export async function resolveRelayBootstrap(): Promise<RelayBootstrap> {
     },
   );
 
+  if (!response.ok) {
+    throw await responseError(response, "Unable to enter the deployed room");
+  }
+
   const result = z
     .object({
       participant: roomIdentitySchema.optional(),
@@ -50,7 +55,7 @@ export async function resolveRelayBootstrap(): Promise<RelayBootstrap> {
     })
     .parse(await response.json());
 
-  if (!response.ok || !result.participant) {
+  if (!result.participant) {
     throw new Error(textOrFallback(result.error, "Unable to enter the deployed room"));
   }
 

@@ -104,39 +104,7 @@ export class GitHubPullRequestClient {
 
     const baseCommit = await this.waitForCommit(writeRepository, input.baseCommitSHA);
 
-    const blobs = await Promise.all(
-      input.changes.map(async (change) => {
-        if (change.content === null) {
-          return { path: change.path, sha: null };
-        }
-
-        return {
-          path: change.path,
-          sha: (
-            await this.request(shaSchema, `/repos/${writeRepository}/git/blobs`, {
-              method: "POST",
-              body: JSON.stringify({
-                content: change.content,
-                encoding: "utf-8",
-              }),
-            })
-          ).sha,
-        };
-      }),
-    );
-
-    const tree = await this.request(shaSchema, `/repos/${writeRepository}/git/trees`, {
-      method: "POST",
-      body: JSON.stringify({
-        base_tree: baseCommit.tree.sha,
-        tree: blobs.map((blob) => ({
-          path: blob.path,
-          mode: "100644",
-          type: "blob",
-          sha: blob.sha,
-        })),
-      }),
-    });
+    const tree = await this.createTree(writeRepository, baseCommit.tree.sha, input.changes);
 
     const parentSHA = existing?.headSHA ?? input.baseCommitSHA;
 
@@ -300,6 +268,46 @@ export class GitHubPullRequestClient {
     });
 
     return forkName;
+  }
+
+  private async createTree(
+    writeRepository: string,
+    baseTreeSHA: string,
+    changes: WorkspaceChange[],
+  ) {
+    const blobs = await Promise.all(
+      changes.map(async (change) => {
+        if (change.content === null) {
+          return { path: change.path, sha: null };
+        }
+
+        return {
+          path: change.path,
+          sha: (
+            await this.request(shaSchema, `/repos/${writeRepository}/git/blobs`, {
+              method: "POST",
+              body: JSON.stringify({
+                content: change.content,
+                encoding: "utf-8",
+              }),
+            })
+          ).sha,
+        };
+      }),
+    );
+
+    return this.request(shaSchema, `/repos/${writeRepository}/git/trees`, {
+      method: "POST",
+      body: JSON.stringify({
+        base_tree: baseTreeSHA,
+        tree: blobs.map((blob) => ({
+          path: blob.path,
+          mode: "100644",
+          type: "blob",
+          sha: blob.sha,
+        })),
+      }),
+    });
   }
 
   private async waitForCommit(repository: string, sha: string): Promise<GitCommitResponse> {

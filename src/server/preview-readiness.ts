@@ -30,9 +30,13 @@ export async function verifyPreview(previewURL: string, commitSHA?: string): Pro
     signal: AbortSignal.timeout(8_000),
   });
 
+  if (!response.ok) {
+    throw new Error("Preview did not pass its Relay readiness check");
+  }
+
   const result = previewReadinessSchema.safeParse(await response.json().catch(() => null));
 
-  if (!response.ok || !result.success) {
+  if (!result.success) {
     throw new Error("Preview did not pass its Relay readiness check");
   }
 

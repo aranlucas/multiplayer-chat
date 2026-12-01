@@ -1,3 +1,4 @@
+import { responseError } from "./response-error";
 import { textOrFallback } from "../shared/text-fallback";
 import { z } from "zod";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -96,6 +97,10 @@ export function useGitHub(roomID: string, controlOrigin = window.location.origin
         },
       );
 
+      if (!response.ok) {
+        throw await responseError(response, "Pull request creation failed");
+      }
+
       const result = z
         .object({
           pullRequest: z.object({ url: z.string() }).optional(),
@@ -103,7 +108,7 @@ export function useGitHub(roomID: string, controlOrigin = window.location.origin
         })
         .parse(await response.json());
 
-      if (!response.ok || !result.pullRequest) {
+      if (!result.pullRequest) {
         throw new Error(textOrFallback(result.error, "Pull request creation failed"));
       }
 
