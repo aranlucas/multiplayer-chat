@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { PermissionRequest, TimelineEvent } from "../../shared/protocol";
-import { displayEvent, formatTime } from "../event-display";
+import { displayEvent, formatTime, type DisplayEvent } from "../event-display";
 import { PermissionCard } from "./permission-card";
 import { QuestionCard } from "./question-card";
 
@@ -31,13 +31,13 @@ interface TranscriptProps {
   onQuestionCancel: (sessionID: string, formID: string) => boolean;
 }
 
-interface ToolEventProps {
+interface TranscriptRowProps {
   event: TimelineEvent;
   selected: boolean;
   elementRef?: React.RefObject<HTMLDivElement | null>;
 }
 
-interface TranscriptEventProps extends ToolEventProps {
+interface TranscriptEventProps extends TranscriptRowProps {
   onQuestionReply: TranscriptProps["onQuestionReply"];
   onQuestionCancel: TranscriptProps["onQuestionCancel"];
 }
@@ -109,28 +109,7 @@ function TranscriptEvent({
 }: TranscriptEventProps) {
   const display = displayEvent(event);
 
-  if (display.type === "tool") {
-    return <ToolEvent event={event} selected={selected} elementRef={elementRef} />;
-  }
-
-  if (display.type === "question") {
-    return (
-      <div
-        className={`transcript-event event-question ${selected ? "is-selected" : ""}`}
-        ref={elementRef}
-      >
-        <div className="event-gutter">
-          <span className="event-time">{formatTime(event.createdAt)}</span>
-          <span className="event-marker">
-            <CircleHelp size={17} />
-          </span>
-        </div>
-        <div className="event-body question-event-body">
-          <QuestionCard question={display} onReply={onQuestionReply} onCancel={onQuestionCancel} />
-        </div>
-      </div>
-    );
-  }
+  const Icon = eventIcons[display.type];
 
   return (
     <div
@@ -140,59 +119,104 @@ function TranscriptEvent({
       <div className="event-gutter">
         <span className="event-time">{formatTime(event.createdAt)}</span>
         <span className="event-marker">
-          {display.type === "prompt" ? (
-            <UserRound size={17} />
-          ) : display.type === "reasoning" || display.type === "text" ? (
-            <Bot size={17} />
-          ) : display.type === "diff" ? (
-            <GitPullRequest size={17} />
-          ) : (
-            <CircleDotDashed size={17} />
-          )}
+          <Icon size={17} />
         </span>
       </div>
-      <div className="event-body">
-        <div className="event-heading">
-          <strong>{display.title}</strong>
-          {display.type === "prompt" && display.delivery === "queue" ? (
-            <span className="queue-label">Queued</span>
-          ) : null}
-          {display.type === "reasoning" && display.streaming ? (
-            <LoaderCircle className="spin" size={14} />
-          ) : null}
+      {display.type === "tool" ? (
+        <ToolEvent display={display} />
+      ) : display.type === "question" ? (
+        <div className="event-body question-event-body">
+          <QuestionCard question={display} onReply={onQuestionReply} onCancel={onQuestionCancel} />
         </div>
-        {display.type === "diff" ? (
-          <div className="diff-summary">
-            <span>{display.title}</span>
-            <b>+{display.additions}</b>
-            <em>−{display.deletions}</em>
-          </div>
-        ) : (
-          <p>{"detail" in display ? display.detail : ""}</p>
-        )}
-      </div>
+      ) : (
+        <EventBody display={display} />
+      )}
     </div>
   );
 }
 
-function ToolEvent({ event, selected, elementRef }: ToolEventProps) {
-  const display = displayEvent(event);
-  const [expanded, setExpanded] = useState(display.type === "tool" && Boolean(display.output));
+const eventIcons = {
+  tool: Terminal,
+  question: CircleHelp,
+  prompt: UserRound,
+  reasoning: Bot,
+  text: Bot,
+  diff: GitPullRequest,
+  permission: CircleDotDashed,
+  participant: CircleDotDashed,
+  system: CircleDotDashed,
+};
+
+type ToolDisplay = Extract<DisplayEvent, { type: "tool" }>;
+
+interface EventBodyProps {
+  display: Exclude<DisplayEvent, ToolDisplay | Extract<DisplayEvent, { type: "question" }>>;
+}
+
+function EventBody({ display }: EventBodyProps) {
+  return (
+    <div className="event-body">
+      <div className="event-heading">
+        <strong>{display.title}</strong>
+        {display.type === "prompt" && display.delivery === "queue" ? (
+          <span className="queue-label">Queued</span>
+        ) : null}
+        {display.type === "reasoning" && display.streaming ? (
+          <LoaderCircle className="spin" size={14} />
+        ) : null}
+      </div>
+      {display.type === "diff" ? (
+        <div className="diff-summary">
+          <span>{display.title}</span>
+          <b>+{display.additions}</b>
+          <em>−{display.deletions}</em>
+        </div>
+      ) : (
+        <p>{display.detail}</p>
+      )}
+    </div>
+  );
+}
+
+interface ToolEventProps {
+  display: ToolDisplay;
+}
+
+function ToolEvent({ display }: ToolEventProps) {
+  const [expanded, setExpanded] = useState(() => Boolean(display.output));
+  const successful = display.status === "completed";
+
+  return (
+    <div className="event-body tool-event-body">
+      <div className="tool-header-wrap">
+        <button
+          className="tool-header"
+          type="button"
+          onClick={() => setExpanded((value) => !value)}
+        >
+          <Terminal size={15} />
+          <code>{display.title}</code>
+          <span className="tool-spacer" />
+          {display.status === "running" ? <LoaderCircle className="spin" size={15} /> : null}
+          {successful ? <Check className="tool-success" size={16} /> : null}
+          {expanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+        </button>
+        {successful && display.command ? <CopyCommand command={display.command} /> : null}
+      </div>
+      {display.detail ? <div className="tool-summary">{display.detail}</div> : null}
+      {expanded && display.output ? <pre className="tool-output">{display.output}</pre> : null}
+    </div>
+  );
+}
+
+interface CopyCommandProps {
+  command: string;
+}
+
+function CopyCommand({ command }: CopyCommandProps) {
   const [copied, setCopied] = useState(false);
 
-  if (display.type !== "tool") {
-    return null;
-  }
-
-  const successful = display.status === "completed";
-  const command = display.command;
-  const copyable = successful && Boolean(command);
-
   async function copyCommand() {
-    if (!command) {
-      return;
-    }
-
     try {
       await copyText(command);
       setCopied(true);
@@ -203,48 +227,17 @@ function ToolEvent({ event, selected, elementRef }: ToolEventProps) {
   }
 
   return (
-    <div
-      className={`transcript-event event-tool ${selected ? "is-selected" : ""}`}
-      ref={elementRef}
+    <button
+      className="tool-copy"
+      type="button"
+      onClick={() => {
+        void copyCommand();
+      }}
+      aria-label={copied ? "Copied command" : "Copy command"}
+      title={copied ? "Copied" : "Copy command"}
     >
-      <div className="event-gutter">
-        <span className="event-time">{formatTime(event.createdAt)}</span>
-        <span className="event-marker">
-          <Terminal size={17} />
-        </span>
-      </div>
-      <div className="event-body tool-event-body">
-        <div className="tool-header-wrap">
-          <button
-            className="tool-header"
-            type="button"
-            onClick={() => setExpanded((value) => !value)}
-          >
-            <Terminal size={15} />
-            <code>{display.title}</code>
-            <span className="tool-spacer" />
-            {display.status === "running" ? <LoaderCircle className="spin" size={15} /> : null}
-            {successful ? <Check className="tool-success" size={16} /> : null}
-            {expanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
-          </button>
-          {copyable ? (
-            <button
-              className="tool-copy"
-              type="button"
-              onClick={() => {
-                void copyCommand();
-              }}
-              aria-label={copied ? "Copied command" : "Copy command"}
-              title={copied ? "Copied" : "Copy command"}
-            >
-              {copied ? <Check size={15} /> : <Copy size={15} />}
-            </button>
-          ) : null}
-        </div>
-        {display.detail ? <div className="tool-summary">{display.detail}</div> : null}
-        {expanded && display.output ? <pre className="tool-output">{display.output}</pre> : null}
-      </div>
-    </div>
+      {copied ? <Check size={15} /> : <Copy size={15} />}
+    </button>
   );
 }
 

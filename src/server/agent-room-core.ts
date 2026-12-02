@@ -363,6 +363,18 @@ export class AgentRoomCore {
   }
 
   protected async publishPullRequest(input: CreatePullRequestInput): Promise<PullRequestResult> {
+    const sealedCredential = await sealGitHubCredential(
+      { accessToken: input.accessToken, login: input.login },
+      this.env,
+    );
+
+    return this.publishWorkspace(input, sealedCredential);
+  }
+
+  private async publishWorkspace(
+    input: CreatePullRequestInput,
+    sealedCredential: string,
+  ): Promise<PullRequestResult> {
     const workspace = await this.workspace.pullRequestWorkspace();
     const room = this.getRoom();
     const title = cleanPullRequestText(input.title, `Relay: ${room.title}`, 160);
@@ -406,11 +418,6 @@ export class AgentRoomCore {
         body,
       },
       existing,
-    );
-
-    const sealedCredential = await sealGitHubCredential(
-      { accessToken: input.accessToken, login: input.login },
-      this.env,
     );
 
     this.ctx.storage.sql.exec(
@@ -2002,7 +2009,7 @@ export class AgentRoomCore {
   }
 
   protected async availableOpenCodeModels() {
-    const allowlist = openCodeModelAllowlist(this.env);
+    const allowlist = new Set(openCodeModelAllowlist(this.env));
     const fallbackModels = this.configuredOpenCodeModels();
 
     if (!this.runner) {
@@ -2016,9 +2023,7 @@ export class AgentRoomCore {
       return [];
     });
 
-    const allowed = allowlist.length
-      ? models.filter((model) => allowlist.includes(model.id))
-      : models;
+    const allowed = allowlist.size ? models.filter((model) => allowlist.has(model.id)) : models;
 
     return allowed.length ? allowed : fallbackModels;
   }

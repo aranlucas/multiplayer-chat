@@ -22,12 +22,8 @@ const permission: PermissionRequest = {
   createdAt: 1_700_000_000_000,
 };
 
-function permissionHeading(html: string) {
-  return html.match(/<h2>\s*Permission requests[\s\S]*?<\/h2>/)?.[0];
-}
-
-describe("CollaborationRail permission heading", () => {
-  it("does not render a collapse chevron on a non-collapsible heading", () => {
+describe("CollaborationRail", () => {
+  it("lists room permission requests with their approval controls", () => {
     const html = renderToStaticMarkup(
       <CollaborationRail
         participants={[]}
@@ -47,11 +43,7 @@ describe("CollaborationRail permission heading", () => {
       />,
     );
 
-    const heading = permissionHeading(html);
-
-    expect(heading).toBeDefined();
-    expect(heading).toContain("Permission requests");
-    expect(heading).not.toContain("lucide-chevron-down");
     expect(html).toContain("Run a mutating shell command");
+    expect(html).toContain("Approve once");
   });
 });

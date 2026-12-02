@@ -131,16 +131,19 @@ describe("Composer character counter", () => {
   });
 });
 
-describe("Composer tools", () => {
-  it("does not render a disabled attachment placeholder", () => {
-    renderComposer();
-    expect(screen.queryByRole("button", { name: /attach file/i })).toBeNull();
-    expect(screen.queryByTitle("Attachments are coming next")).toBeNull();
-    expect(screen.getByRole("button", { name: /send/i })).toBeTruthy();
-  });
-});
-
 describe("Composer delivery mode", () => {
+  it("confirms an input method candidate before Enter sends the message", () => {
+    const onSend = vi.fn(() => true);
+    renderComposer({ initialText: "確認", onSend });
+    const input = screen.getByRole("textbox", { name: /ask or steer/i });
+
+    fireEvent.keyDown(input, { key: "Enter", isComposing: true });
+    fireEvent.keyDown(input, { key: "Enter", keyCode: 229 });
+    expect(onSend).not.toHaveBeenCalled();
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onSend).toHaveBeenCalledExactlyOnceWith("確認", "steer");
+  });
+
   it("queued Send with nonempty text uses queue delivery", () => {
     const onSend = vi.fn(() => true);
 

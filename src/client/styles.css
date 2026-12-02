@@ -3087,9 +3087,6 @@ body:has(.landing) {
   .landing-nav nav {
     gap: 20px;
   }
-  .landing-nav nav a:not(:last-child) {
-    display: none;
-  }
   .landing-introduction {
     flex-wrap: wrap;
     gap: 20px;
@@ -3124,8 +3121,16 @@ body:has(.landing) {
 }
 @media (max-width: 560px) {
   .landing-nav {
+    flex-wrap: wrap;
+    gap: 0;
     min-height: 68px;
     padding-block: 12px;
+  }
+  .landing-nav nav {
+    width: 100%;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
   }
   .landing-nav .brand {
     font-size: 28px;

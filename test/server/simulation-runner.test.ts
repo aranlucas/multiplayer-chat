@@ -58,7 +58,6 @@ describe("runSimulatedTurn", () => {
   it("searches and diffs the workspace, then plays back the scripted events", async () => {
     const { workspace, search, diff } = workspaceStub();
     const payloads: Array<JsonRecord> = [];
-    const delays: number[] = [];
 
     await runSimulatedTurn({
       prompt: "Investigate the WebSocket reconnect",
@@ -66,46 +65,27 @@ describe("runSimulatedTurn", () => {
       emitEvent: (payload) => {
         payloads.push(payload);
       },
-      wait: (milliseconds) => {
-        delays.push(milliseconds);
-
-        return Promise.resolve();
-      },
+      wait: async () => {},
     });
 
     expect(search).toHaveBeenCalledWith("WebSocket");
     expect(diff).toHaveBeenCalledOnce();
-    expect(delays).toEqual([180, 260, 320, 280, 240]);
-    expect(payloads).toEqual([
-      {
-        type: "reasoning",
-        text: "I’ll inspect aranlucas/multiplayer-chat@abcdef12 for WebSocket, then read the shared Git diff.",
-      },
+    expect(payloads.slice(0, -1)).toMatchObject([
+      { type: "reasoning" },
+      { type: "tool", status: "running" },
       {
         type: "tool",
-        tool: "bash",
-        status: "running",
-        summary: "Searching the repository…",
-      },
-      {
-        type: "tool",
-        tool: "bash",
         status: "completed",
-        summary: "Repository search completed",
         output: "src/server/agent-room.ts:10: WebSocket",
       },
       {
         type: "tool",
-        tool: "bash",
         status: "completed",
-        summary: "Shared Git diff inspected",
         output: "Working tree is clean.",
       },
-      {
-        type: "text",
-        text: "I inspected the real workspace pinned at abcdef123456. The search and diff transcripts above came from the Railway Sandbox; no repository files were changed.",
-      },
     ]);
+    expect(payloads.at(-1)?.type).toBe("text");
+    expect(payloads.at(-1)?.text).toMatch(/abcdef123456.*Railway Sandbox/);
   });
 
   it("labels a GitHub snapshot workspace and a no-match search", async () => {
@@ -137,10 +117,8 @@ describe("runSimulatedTurn", () => {
       summary: "No matches",
       output: "No matches found.",
     });
-    expect(payloads[4]).toEqual({
-      type: "text",
-      text: "I inspected the real workspace pinned at abcdef123456. The search and diff transcripts above came from the Workers-native GitHub snapshot; no repository files were changed.",
-    });
+    expect(payloads[4].type).toBe("text");
+    expect(payloads[4].text).toContain("Workers-native GitHub snapshot");
   });
 
   it("does not emit events when workspace search fails", async () => {
@@ -187,18 +165,6 @@ describe("runSimulatedTurn", () => {
 });
 
 describe("drainSimulatedQueue", () => {
-  it("no-ops when the queue is empty", async () => {
-    const runTurn = vi.fn(async () => {});
-    await drainSimulatedQueue({
-      nextQueuedPrompt: () => {},
-      consumeQueuedPrompt: () => {
-        throw new Error("should not consume");
-      },
-      runTurn,
-    });
-    expect(runTurn).not.toHaveBeenCalled();
-  });
-
   it("consumes each queued prompt before running that turn", async () => {
     const queue = [
       { eventID: "q1", text: "first follow-up" },

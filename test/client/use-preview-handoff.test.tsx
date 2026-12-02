@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { z } from "zod";
+import { deferred } from "../server/fixtures/deferred";
 import { StrictMode } from "react";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -23,7 +24,7 @@ const options = {
   revision,
   identity: { id: "person-1", name: "QA", role: "maintainer" as const, color: "blue" },
   draft: "Keep this unsent draft",
-  mobileTab: "transcript" as const,
+  mobileTab: "brief" as const,
   selectedID: "event-1",
 };
 
@@ -60,7 +61,7 @@ describe("preview handoff", () => {
       clientState: {
         draft: options.draft,
         selectedID: options.selectedID,
-        mobileTab: options.mobileTab,
+        mobileTab: "brief",
       },
     });
     await act(async () => {
@@ -78,6 +79,23 @@ describe("preview handoff", () => {
     await waitFor(() => expect(fetcher).toHaveBeenCalledOnce());
   });
 
+  it("unlocks the composer and ignores a late response when a preview stops being ready", async () => {
+    const pending = deferred<Response>();
+    const fetcher = vi.fn<typeof fetch>().mockReturnValue(pending.promise);
+    vi.stubGlobal("fetch", fetcher);
+    const { result, rerender } = renderHook(usePreviewHandoff, { initialProps: options });
+    await waitFor(() => expect(fetcher).toHaveBeenCalledOnce());
+    rerender({ ...options, revision: { ...revision, status: "failed" } });
+    expect(result.current.transitioning).toBe(false);
+
+    await act(async () => {
+      pending.resolve(Response.json({ url: "https://preview.example/#obsolete" }));
+      await pending.promise;
+    });
+    expect(sessionStorage.getItem("relay:room-1:draft")).toBeNull();
+    expect(result.current.error).toBeUndefined();
+  });
+
   it("offers a retry after a failed transfer", async () => {
     const fetcher = vi
       .fn<typeof fetch>()
@@ -91,17 +109,6 @@ describe("preview handoff", () => {
     act(() => result.current.retry());
     await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2));
     expect(result.current.error).toBeUndefined();
-  });
-
-  it("keeps the brief tab in the transferred client state", async () => {
-    const fetcher = vi.fn<typeof fetch>().mockReturnValue(new Promise(() => {}));
-    vi.stubGlobal("fetch", fetcher);
-    renderHook(() => usePreviewHandoff({ ...options, mobileTab: "brief" }));
-    await waitFor(() => expect(fetcher).toHaveBeenCalledOnce());
-    const init = fetcher.mock.calls[0][1];
-    expect(JSON.parse(z.string().parse(init?.body))).toMatchObject({
-      clientState: { mobileTab: "brief" },
-    });
   });
 
   it("does not transfer again when already on the preview origin", async () => {

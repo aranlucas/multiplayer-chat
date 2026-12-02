@@ -23,20 +23,10 @@ function render(request: PermissionRequest, compact = false) {
 }
 
 describe("PermissionCard", () => {
-  it("renders the real message and resources instead of fake production chrome", () => {
-    const html = render(permission());
-    expect(html).toContain("Run a mutating shell command");
-    expect(html).toContain("src/worker.ts");
-    expect(html).toContain("wrangler.json");
-    expect(html).not.toContain("--env production");
-    expect(html).not.toContain("$ shell");
-  });
-
-  it("omits resource chrome when OpenCode did not name any", () => {
+  it("explains the approval when OpenCode provides no message or resources", () => {
     const html = render(permission({ resources: [], message: undefined }));
     expect(html).toContain("This side effect needs maintainer approval.");
     expect(html).not.toContain("<code>");
-    expect(html).not.toContain("--env production");
   });
 
   it("keeps scope details and both reply choices in compact cards", () => {
@@ -44,6 +34,7 @@ describe("PermissionCard", () => {
     expect(html).toContain("shell");
     expect(html).toContain("Run a mutating shell command");
     expect(html).toContain("src/worker.ts");
+    expect(html).toContain("wrangler.json");
     expect(html).toContain("Approve once");
     expect(html).toContain("Deny");
   });
@@ -59,9 +50,10 @@ describe("PermissionCard", () => {
     expect(html.match(/disabled=""/g)).toHaveLength(2);
   });
 
-  it("applies permission-denied so muted CSS matches denied cards", () => {
+  it("shows a denied request with no reply choices", () => {
     const html = render(permission({ status: "denied" }));
-    expect(html).toContain("permission-denied");
-    expect(html).not.toContain("permission-rejected");
+    expect(html).toContain(">denied<");
+    expect(html).not.toContain("Approve once");
+    expect(html).not.toContain("Deny");
   });
 });

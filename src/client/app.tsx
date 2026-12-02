@@ -34,6 +34,13 @@ interface MobileQueueProps {
   queue: QueuedPrompt[];
 }
 
+const connectionAnnouncement = {
+  connected: "Connected to shared session",
+  connecting: "Connecting to shared session",
+  reconnecting: "Reconnecting to shared session",
+  offline: "Reconnecting to shared session",
+};
+
 const defaultDependencies: AppDependencies = { useRoom, useGitHub, usePreviewHandoff };
 
 export function App({ bootstrap, dependencies = defaultDependencies }: AppProps) {
@@ -284,11 +291,7 @@ export function App({ bootstrap, dependencies = defaultDependencies }: AppProps)
         </div>
       ) : null}
       <div className="sr-only" aria-live="polite">
-        {state.connection === "connected"
-          ? "Connected to shared session"
-          : state.connection === "connecting"
-            ? "Connecting to shared session"
-            : "Reconnecting to shared session"}
+        {connectionAnnouncement[state.connection]}
       </div>
     </div>
   );

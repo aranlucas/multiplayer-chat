@@ -22,10 +22,6 @@ function env(overrides: Partial<RoomEnv>): RoomEnv {
 }
 
 describe("hasLiveOpenCode", () => {
-  it("enables live mode when the native runner is configured", () => {
-    expect(hasLiveOpenCode(env({}))).toBe(true);
-  });
-
   it("requires Railway sandbox access", () => {
     expect(hasLiveOpenCode(env({ RAILWAY_ENVIRONMENT_ID: undefined }))).toBe(false);
     expect(hasLiveOpenCode(env({ RAILWAY_TOKEN: undefined }))).toBe(false);

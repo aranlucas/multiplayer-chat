@@ -384,9 +384,11 @@ function displayQuestion(type: string, data: JsonRecord): QuestionDisplay | unde
   };
 }
 
+const eventTimeFormatter = new Intl.DateTimeFormat(undefined, {
+  hour: "numeric",
+  minute: "2-digit",
+});
+
 export function formatTime(timestamp: number) {
-  return new Intl.DateTimeFormat(undefined, {
-    hour: "numeric",
-    minute: "2-digit",
-  }).format(timestamp);
+  return eventTimeFormatter.format(timestamp);
 }

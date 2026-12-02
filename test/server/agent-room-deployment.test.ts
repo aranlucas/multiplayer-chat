@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { RoomContext } from "@/server/agent-room-core";
-import { validateHandoffClientState } from "@/shared/handoff";
 import { roomContext, TestRoom, simulationEnv } from "@test/server/fixtures/room";
 import { deferred } from "@test/server/fixtures/deferred";
 import { sealGitHubCredential } from "@/server/github-auth";
@@ -309,6 +308,28 @@ describe("concurrent publication", () => {
 });
 
 describe("pull request lifecycle", () => {
+  it("leaves GitHub untouched if Relay cannot save the publishing credential", async () => {
+    const { context, database } = fixture();
+    const room = new TestRoom(context, simulationEnv);
+    room.seed("room-1");
+    room.changeWorkspace([{ path: "src/index.ts", content: "pink" }]);
+    database.sql.exec(
+      "INSERT INTO relay_workspace_files (path, content) VALUES ('src/index.ts', 'blue')",
+    );
+    database.sql.exec(
+      "UPDATE relay_room SET repository = 'owner/repo', branch = 'main', commit_sha = ?, workspace_status = 'ready', workspace_revision = 1",
+      BASE_COMMIT,
+    );
+    const github = fakeGitHub();
+    vi.stubGlobal("fetch", github.fetcher);
+
+    await expect(
+      room.createPullRequest({ accessToken: "synthetic", login: "maintainer" }),
+    ).rejects.toThrow("GitHub session encryption is not configured");
+    expect(github.requests.filter((request) => request.method !== "GET")).toEqual([]);
+    expect(room.info().publishedWorkspaceRevision).toBe(0);
+  });
+
   it("moves the room to a new pull request after its saved one was merged", async () => {
     const { context, database } = fixture();
 
@@ -352,19 +373,5 @@ describe("pull request lifecycle", () => {
       text: "@maintainer created pull request #43 because #42 is no longer open",
       url: "https://github.com/owner/repo/pull/43",
     });
-  });
-});
-
-describe("preview handoff client state", () => {
-  it("keeps the brief tab through redeem instead of collapsing it to transcript", () => {
-    expect(validateHandoffClientState({ draft: "unsent", mobileTab: "brief" })).toEqual({
-      draft: "unsent",
-      selectedID: undefined,
-      mobileTab: "brief",
-    });
-
-    for (const mobileTab of ["people", "queue", "transcript"] as const) {
-      expect(validateHandoffClientState({ mobileTab })?.mobileTab).toBe(mobileTab);
-    }
   });
 });

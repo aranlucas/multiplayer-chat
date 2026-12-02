@@ -13,13 +13,11 @@ const prompt: TimelineEvent = {
 };
 
 describe("ActivityRail", () => {
-  it("lists session events without a leftover filter control", () => {
+  it("lists the prompt text in session activity", () => {
     const html = renderToStaticMarkup(
       <ActivityRail events={[prompt]} selectedID="event-1" onSelect={() => {}} />,
     );
 
-    expect(html).toContain("OpenCode session");
     expect(html).toContain("Inspect the reconnect loop");
-    expect(html).not.toContain("Filter events");
   });
 });

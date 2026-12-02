@@ -24,7 +24,7 @@ describe("tool event display", () => {
     });
   });
 
-  it("keeps the command summary after a direct tool succeeds", () => {
+  it("keeps both the display summary and copyable command after a direct tool succeeds", () => {
     expect(
       displayEvent({
         ...rawToolEvent("bash", { command: "pnpm typecheck" }),
@@ -44,6 +44,7 @@ describe("tool event display", () => {
     ).toMatchObject({
       title: "bash",
       detail: "$ pnpm typecheck",
+      command: "pnpm typecheck",
       output: "passed",
       status: "completed",
     });
@@ -71,30 +72,6 @@ describe("tool event display", () => {
         payload: { type: "tool", tool: "bash", status: "error" },
       }),
     ).toMatchObject({ title: "bash", status: "failed" });
-  });
-
-  it("exposes the exact command for a completed Bash tool", () => {
-    expect(
-      displayEvent({
-        ...rawToolEvent("bash", { command: "git status --short" }),
-        payload: {
-          type: "raw",
-          event: {
-            type: "session.tool.success",
-            data: {
-              tool: "bash",
-              input: { command: "git status --short" },
-              executed: false,
-              content: [{ type: "text", text: "passed" }],
-            },
-          },
-        },
-      }),
-    ).toMatchObject({
-      title: "bash",
-      status: "completed",
-      command: "git status --short",
-    });
   });
 
   it("exposes the command for the shell alias as Bash", () => {
@@ -132,18 +109,6 @@ describe("tool event display", () => {
 
     expect(display).toMatchObject({ title: "edit" });
     expect("command" in display ? display.command : undefined).toBeUndefined();
-  });
-
-  it("keeps the copyable command free of its display prefix", () => {
-    const display = displayEvent(rawToolEvent("bash", { command: "git status --short" }));
-    expect(display).toMatchObject({
-      title: "bash",
-      detail: "$ git status --short",
-      command: "git status --short",
-    });
-    expect(
-      "command" in display && display.command ? display.command.startsWith("$ ") : undefined,
-    ).toBe(false);
   });
 
   it("summarizes a question tool call with the actual prompt", () => {
