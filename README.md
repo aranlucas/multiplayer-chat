@@ -21,7 +21,7 @@ Local product captures of the desktop and mobile room.
 
 ## Run locally
 
-Requirements: Node.js 24 and pnpm. The pinned `cf` CLI and Cloudflare Vite plugin are installed with the development dependencies.
+Use the Node.js major in `.node-version` and the pnpm version pinned in `package.json`. The pinned `cf` CLI and Cloudflare Vite plugin are installed with the development dependencies.
 
 ```bash
 corepack enable
@@ -49,6 +49,8 @@ pnpm build
 ```
 
 CI runs these gates plus `pnpm build:preview`. [vitest.config.ts](vitest.config.ts) separates Node/UI tests from Workerd room and SDK integration tests, with remote bindings disabled. These checks do not establish live-service availability.
+
+Run `pnpm exec e2e run` for the Chromium regression suite. The runner downloads its pinned headless browser on first use. On a fresh Linux machine, install the system libraries first with `pnpm exec e2e-web install chromium --with-deps`.
 
 For manual browser checks, `pnpm dev:e2e` starts a simulation server on port 5176; there is no `test:e2e` script. `pnpm cf-typegen` generates Worker types.
 
