@@ -33,6 +33,7 @@ jobs:
   delete-branch-preview:
     if: github.event_name == 'pull_request' || (github.event_name == 'delete' && github.event.ref_type == 'branch')
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Delete this branch's Preview
         env:
@@ -48,6 +49,7 @@ jobs:
   prune-orphaned-previews:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Delete Previews whose branch is gone or that are stale
         env:
@@ -59,7 +61,11 @@ jobs:
             exit 0
           fi
           branches=$(gh api "repos/$GITHUB_REPOSITORY/branches" --paginate --jq '.[].name')
-          cutoff=$(date -u -d "-$MAX_AGE_DAYS days" +%Y-%m-%dT%H:%M:%SZ)
+          if [ -z "$branches" ]; then
+            echo "::error::Empty branch list. Skipping Preview cleanup."
+            exit 1
+          fi
+          cutoff=$(date -u -d "-$MAX_AGE_DAYS days" +%s)
           # cf has no command that lists a Worker's live Previews (the workers-builds list is
           # build records, not Previews), so read them from the API. Previews are capped at
           # 100 per Worker on Free (500 on Paid); one page covers Free.
@@ -70,7 +76,11 @@ jobs:
             [ -z "$name" ] && continue
             if ! grep -Fxq -- "$name" <<<"$branches"; then
               reason="branch is gone"
-            elif [[ "$deployed" < "$cutoff" ]]; then
+            elif [[ ! "$deployed" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T ]] ||
+                 ! deployed_at=$(date -u -d "$deployed" +%s 2>/dev/null); then
+              echo "::warning::Keeping '$name' because its deployment time is missing or invalid."
+              continue
+            elif (( deployed_at < cutoff )); then
               reason="not deployed since ${deployed:0:10}"
             else
               echo "Keeping '$name'"
