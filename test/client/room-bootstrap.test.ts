@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { draftStorageKey } from "@/client/draft-storage";
 import { resolveRelayBootstrap } from "@/client/room-bootstrap";
 
 type StorageEntry = [key: string, value: string];
@@ -42,7 +43,9 @@ it("persists transferred client state on the destination before a reload", async
   const result = await enterHandoff(alice, "Alice's unsent native Preview draft");
   expect(result.resumeState?.draft).toBe("Alice's unsent native Preview draft");
   expect(window.location.hash).toBe("");
-  expect(sessionStorage.getItem(`relay:${roomID}:draft`)).toBe(result.resumeState?.draft);
+  expect(sessionStorage.getItem(draftStorageKey(result.controlOrigin, roomID, alice.id))).toBe(
+    result.resumeState?.draft,
+  );
   expect(sessionStorage.getItem(`relay:${roomID}:selected`)).toBe("shared-event");
   expect(sessionStorage.getItem(`relay:${roomID}:mobile-tab`)).toBe("brief");
   expect((await resolveRelayBootstrap()).identity).toEqual(alice);

@@ -1,3 +1,4 @@
+import { draftStorageKey, writeDraft } from "./draft-storage";
 import { responseError } from "./response-error";
 import { handoffClientStateSchema, type HandoffClientState } from "../shared/handoff";
 import { textOrFallback } from "../shared/text-fallback";
@@ -9,6 +10,7 @@ export interface RelayBootstrap {
   controlOrigin: string;
   identity: RoomIdentity;
   resumeState?: HandoffClientState;
+  draftStorageFailed?: boolean;
 }
 
 export function createThread() {
@@ -60,6 +62,13 @@ export async function resolveRelayBootstrap(): Promise<RelayBootstrap> {
   }
 
   rememberIdentity(roomID, result.participant);
+
+  const draft = result.clientState?.draft;
+
+  const draftStorageFailed =
+    draft !== undefined &&
+    !writeDraft(draftStorageKey(controlOrigin, roomID, result.participant.id), draft);
+
   rememberClientState(roomID, result.clientState);
   window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}`);
 
@@ -68,16 +77,13 @@ export async function resolveRelayBootstrap(): Promise<RelayBootstrap> {
     controlOrigin,
     identity: result.participant,
     resumeState: result.clientState,
+    draftStorageFailed,
   };
 }
 
 function rememberClientState(roomID: string, state: RelayBootstrap["resumeState"]) {
   if (!state) {
     return;
-  }
-
-  if (state.draft !== undefined) {
-    window.sessionStorage.setItem(`relay:${roomID}:draft`, state.draft);
   }
 
   if (state.selectedID !== undefined) {

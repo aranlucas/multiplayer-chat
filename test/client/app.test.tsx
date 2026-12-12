@@ -97,6 +97,36 @@ function unpublishedRoom(overrides: Partial<RoomInfo> = {}): RoomInfo {
   };
 }
 
+const composer = () => screen.getByRole("textbox", { name: "Ask or steer the agent" });
+
+function redeemDraft(draft: string) {
+  window.history.replaceState(null, "", "/r/room-1?control=https://control.example#handoff=ticket");
+  vi.stubGlobal(
+    "fetch",
+    vi
+      .fn()
+      .mockResolvedValue(
+        Response.json({ participant: bootstrap.identity, clientState: { draft } }),
+      ),
+  );
+
+  return resolveRelayBootstrap();
+}
+
+function failDraftWrites() {
+  const saveSession = sessionStorage.setItem.bind(sessionStorage);
+  const saveLocal = localStorage.setItem.bind(localStorage);
+
+  vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, name, value) {
+    if (name.startsWith("relay:draft:")) {
+      throw new DOMException("Quota exhausted", "QuotaExceededError");
+    }
+
+    const save = this === sessionStorage ? saveSession : saveLocal;
+    save(name, value);
+  });
+}
+
 function renderApp() {
   return render(<App bootstrap={bootstrap} dependencies={dependencies} />);
 }
@@ -165,6 +195,43 @@ describe("GitHub auto-publish effect", () => {
 
 describe("Unsent room drafts", () => {
   const key = draftStorageKey(bootstrap.controlOrigin, bootstrap.roomID, bootstrap.identity.id);
+
+  it.each(["Transferred draft", ""])(
+    "restores a redeemed draft of %j on reload before the first render",
+    async (draft) => {
+      sessionStorage.setItem(key, "Earlier draft");
+      await redeemDraft(draft);
+      render(<App bootstrap={await resolveRelayBootstrap()} dependencies={dependencies} />);
+
+      expect(screen.getByRole("textbox", { name: "Ask or steer the agent" })).toHaveProperty(
+        "value",
+        draft,
+      );
+    },
+  );
+
+  it("shows the transferred draft and a warning when redemption cannot save it", async () => {
+    failDraftWrites();
+    render(<App bootstrap={await redeemDraft("Unsaved transfer")} dependencies={dependencies} />);
+    expect(composer()).toHaveProperty("value", "Unsaved transfer");
+    expect(screen.getByRole("status").textContent).toContain("copy it before reloading");
+  });
+
+  it("switches drafts with the participant and preserves an intentional clear", () => {
+    const other = { ...bootstrap, identity: { ...bootstrap.identity, id: "person-2" } };
+    const view = renderApp();
+    fireEvent.change(composer(), { target: { value: "First draft" } });
+    view.rerender(<App bootstrap={other} dependencies={dependencies} />);
+    expect(composer()).toHaveProperty("value", "");
+    fireEvent.change(composer(), { target: { value: "Second draft" } });
+    view.rerender(<App bootstrap={bootstrap} dependencies={dependencies} />);
+    expect(composer()).toHaveProperty("value", "First draft");
+    fireEvent.change(composer(), { target: { value: "" } });
+    view.rerender(<App bootstrap={other} dependencies={dependencies} />);
+    expect(composer()).toHaveProperty("value", "Second draft");
+    view.rerender(<App bootstrap={bootstrap} dependencies={dependencies} />);
+    expect(composer()).toHaveProperty("value", "");
+  });
 
   it("reconnects each same-name preview tab with its own identity and unsent draft", async () => {
     vi.useFakeTimers();
@@ -312,14 +379,7 @@ describe("Unsent room drafts", () => {
   });
 
   it("keeps typing in memory and explains recovery when draft storage fails", () => {
-    const original = Storage.prototype.setItem.bind(sessionStorage);
-    vi.spyOn(Storage.prototype, "setItem").mockImplementation((name, value) => {
-      if (name.startsWith("relay:draft:")) {
-        throw new DOMException("Quota exhausted", "QuotaExceededError");
-      }
-
-      original(name, value);
-    });
+    failDraftWrites();
     renderApp();
     fireEvent.change(screen.getByRole("textbox", { name: "Ask or steer the agent" }), {
       target: { value: "Still typing" },

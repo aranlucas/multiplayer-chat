@@ -26,6 +26,10 @@ interface AppProps {
   dependencies?: AppDependencies;
 }
 
+interface RoomSessionProps extends AppProps {
+  draftKey: string;
+}
+
 interface MobilePeopleProps {
   participants: Participant[];
 }
@@ -43,7 +47,18 @@ const connectionAnnouncement = {
 
 const defaultDependencies: AppDependencies = { useRoom, useGitHub, usePreviewHandoff };
 
-export function App({ bootstrap, dependencies = defaultDependencies }: AppProps) {
+export function App(props: AppProps) {
+  const { controlOrigin, roomID, identity } = props.bootstrap;
+  const draftKey = draftStorageKey(controlOrigin, roomID, identity.id);
+
+  return <RoomSession key={draftKey} draftKey={draftKey} {...props} />;
+}
+
+function RoomSession({
+  bootstrap,
+  dependencies = defaultDependencies,
+  draftKey,
+}: RoomSessionProps) {
   const { roomID, identity, controlOrigin } = bootstrap;
   const { state, actions } = dependencies.useRoom(roomID, identity, controlOrigin);
   const github = dependencies.useGitHub(roomID, controlOrigin);
@@ -65,14 +80,13 @@ export function App({ bootstrap, dependencies = defaultDependencies }: AppProps)
     return mobileTabSchema.catch("transcript").parse(stored);
   });
 
-  const draftKey = draftStorageKey(controlOrigin, roomID, identity.id);
-  const [draft, setDraft] = useState(() => bootstrap.resumeState?.draft ?? readDraft(draftKey));
-  const [draftStorageFailed, setDraftStorageFailed] = useState(false);
-  useEffect(() => {
-    if (bootstrap.resumeState?.draft !== undefined) {
-      writeDraft(draftKey, bootstrap.resumeState.draft);
-    }
-  }, [draftKey, bootstrap.resumeState?.draft]);
+  const [draft, setDraft] = useState(() =>
+    bootstrap.draftStorageFailed ? (bootstrap.resumeState?.draft ?? "") : readDraft(draftKey),
+  );
+
+  const [draftStorageFailed, setDraftStorageFailed] = useState(
+    bootstrap.draftStorageFailed ?? false,
+  );
 
   function changeDraft(text: string) {
     setDraft(text);
