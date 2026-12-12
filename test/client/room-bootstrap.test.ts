@@ -75,6 +75,17 @@ it("keeps each tab's participant when another tab redeems a handoff on the same 
   expect((await resolveRelayBootstrap()).identity).toEqual(alice);
 });
 
+it("honors an explicit name change and restores the original participant on return", async () => {
+  await enterHandoff(alice, "Alice's draft");
+  window.history.replaceState(null, "", `/r/${roomID}?name=Bob`);
+  const switched = await resolveRelayBootstrap();
+  expect(switched.identity.name).toBe("Bob");
+  expect(switched.identity.id).not.toBe(alice.id);
+
+  window.history.replaceState(null, "", `/r/${roomID}?name=Alice`);
+  expect((await resolveRelayBootstrap()).identity).toEqual(alice);
+});
+
 it("retains the existing identity fallback when tab storage is malformed", async () => {
   await enterHandoff(alice, "Alice's draft");
   sessionStorage.setItem(`relay:${roomID}:identity`, "invalid JSON");

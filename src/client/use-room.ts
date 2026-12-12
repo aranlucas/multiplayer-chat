@@ -85,7 +85,10 @@ export function getIdentity(roomID: string): RoomIdentity {
     : (remembered?.role ?? "maintainer");
 
   const storageKey = `relay:${roomID}:${requestedName}:participant`;
-  let id = window.localStorage.getItem(storageKey);
+
+  // A same-name handoff in another tab can overwrite the shared name lookup.
+  let id =
+    remembered?.name === requestedName ? remembered.id : window.localStorage.getItem(storageKey);
 
   if (id === null || id.length === 0) {
     id = crypto.randomUUID();

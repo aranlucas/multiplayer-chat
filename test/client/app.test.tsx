@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RoomInfo } from "@/shared/protocol";
-import type { RelayBootstrap } from "@/client/room-bootstrap";
-import type { RoomState } from "@/client/use-room";
+import { resolveRelayBootstrap, type RelayBootstrap } from "@/client/room-bootstrap";
+import { useRoom, type RoomState } from "@/client/use-room";
 import { App, type AppDependencies } from "@/client/app";
 import { draftStorageKey } from "@/client/draft-storage";
 
@@ -114,6 +114,10 @@ afterEach(() => {
   cleanup();
   sessionStorage.clear();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+  localStorage.clear();
+  window.history.replaceState(null, "", "/");
 });
 
 describe("GitHub auto-publish effect", () => {
@@ -161,6 +165,106 @@ describe("GitHub auto-publish effect", () => {
 
 describe("Unsent room drafts", () => {
   const key = draftStorageKey(bootstrap.controlOrigin, bootstrap.roomID, bootstrap.identity.id);
+
+  it("reconnects each same-name preview tab with its own identity and unsent draft", async () => {
+    vi.useFakeTimers();
+    const sockets: EventTarget[] = [];
+    const connections: string[] = [];
+
+    class RoomSocket extends EventTarget {
+      constructor(url: URL) {
+        super();
+        sockets.push(this);
+        connections.push(url.searchParams.get("participant") ?? "");
+      }
+
+      close() {
+        this.dispatchEvent(new Event("close"));
+      }
+    }
+
+    vi.stubGlobal("WebSocket", RoomSocket);
+    const liveDependencies = { ...dependencies, useRoom };
+
+    async function handoff(id: string, draft: string) {
+      sessionStorage.clear();
+      window.history.replaceState(
+        null,
+        "",
+        `/r/room-1?control=https://control.example#handoff=${id}`,
+      );
+      vi.stubGlobal(
+        "fetch",
+        vi.fn().mockResolvedValue(
+          Response.json({
+            participant: { ...bootstrap.identity, id },
+            clientState: { draft },
+          }),
+        ),
+      );
+
+      const view = render(
+        <App bootstrap={await resolveRelayBootstrap()} dependencies={liveDependencies} />,
+      );
+
+      expect(screen.getByRole("textbox", { name: "Ask or steer the agent" })).toHaveProperty(
+        "value",
+        draft,
+      );
+      view.unmount();
+      // Each tab has its own session storage but shares the local name lookup.
+      const tab = Object.entries<string>(sessionStorage);
+
+      return async () => {
+        sessionStorage.clear();
+
+        for (const [name, value] of tab) {
+          sessionStorage.setItem(name, value);
+        }
+
+        connections.length = 0;
+
+        const reloaded = render(
+          <App bootstrap={await resolveRelayBootstrap()} dependencies={liveDependencies} />,
+        );
+
+        act(() => {
+          sockets.at(-1)?.dispatchEvent(new Event("close"));
+          vi.runOnlyPendingTimers();
+
+          sockets.at(-1)?.dispatchEvent(new Event("open"));
+          sockets.at(-1)?.dispatchEvent(
+            new MessageEvent("message", {
+              data: JSON.stringify({
+                type: "event",
+                event: {
+                  seq: 1,
+                  id: "event-1",
+                  kind: "prompt",
+                  createdAt: 1,
+                  actor: { ...bootstrap.identity, id: "first", color: "#fff" },
+                  payload: { text: "Shared prompt", delivery: "steer" },
+                },
+              }),
+            }),
+          );
+        });
+        expect(screen.getAllByText("Shared prompt").length).toBeGreaterThan(0);
+        expect(connections).toEqual([id, id]);
+        expect(screen.getByRole("textbox", { name: "Ask or steer the agent" })).toHaveProperty(
+          "value",
+          draft,
+        );
+        reloaded.unmount();
+      };
+    }
+
+    const reconnectFirst = await handoff("first", "First private draft");
+    const reconnectSecond = await handoff("second", "Second private draft");
+
+    await reconnectFirst();
+    await reconnectSecond();
+  });
 
   it("restores typed text after remount and clears storage after an accepted send", () => {
     const first = renderApp();
