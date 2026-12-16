@@ -41,7 +41,7 @@ interface MobileQueueProps {
 
 interface RoomRefusalProps {
   rejection: NonNullable<RoomState["rejection"]>;
-  onSignIn: () => void;
+  signInURL: string;
 }
 
 const connectionAnnouncement = {
@@ -146,7 +146,12 @@ function RoomSession({
   }
 
   if (state.rejection) {
-    return <RoomRefusal rejection={state.rejection} onSignIn={github.connect} />;
+    return (
+      <RoomRefusal
+        rejection={state.rejection}
+        signInURL={`${controlOrigin}/api/auth/start?return=${encodeURIComponent("/r/" + roomID)}`}
+      />
+    );
   }
 
   return (
@@ -287,15 +292,13 @@ const refusals = {
   "not-found": "This room does not exist",
 };
 
-function RoomRefusal({ rejection, onSignIn }: RoomRefusalProps) {
+function RoomRefusal({ rejection, signInURL }: RoomRefusalProps) {
   return (
     <main className="handoff-error">
       <strong>{refusals[rejection.reason]}</strong>
       {rejection.message ? <p>{rejection.message}</p> : null}
       {rejection.reason === "sign-in-required" ? (
-        <button type="button" onClick={onSignIn}>
-          Sign in with GitHub
-        </button>
+        <a href={signInURL}>Sign in with Sidequest</a>
       ) : null}
       <a href="/">Return to Relay</a>
     </main>

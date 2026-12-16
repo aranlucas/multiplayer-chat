@@ -41,6 +41,10 @@ function enterHandoff(participant: typeof alice, draft: string) {
 
 it("persists transferred client state on the destination before a reload", async () => {
   const result = await enterHandoff(alice, "Alice's unsent native Preview draft");
+  expect(fetch).toHaveBeenCalledWith(
+    expect.stringContaining("/handoffs/redeem"),
+    expect.objectContaining({ credentials: "include" }),
+  );
   expect(result.resumeState?.draft).toBe("Alice's unsent native Preview draft");
   expect(window.location.hash).toBe("");
   expect(sessionStorage.getItem(draftStorageKey(result.controlOrigin, roomID, alice.id))).toBe(
@@ -138,7 +142,7 @@ describe("starting a thread", () => {
     expect(navigate).toHaveBeenCalledExactlyOnceWith("/r/session-1?name=Alice");
   });
 
-  it("sends a signed-out visitor through GitHub sign-in and back", async () => {
+  it("sends a signed-out visitor through Sidequest sign-in and back", async () => {
     window.history.replaceState(null, "", "/r/reconnect-loop");
     vi.stubGlobal(
       "fetch",
@@ -149,7 +153,7 @@ describe("starting a thread", () => {
     await createThread(window.location.origin, navigate);
 
     expect(navigate).toHaveBeenCalledExactlyOnceWith(
-      "/api/auth/github/start?return=%2Fr%2Freconnect-loop",
+      "/api/auth/start?return=%2Fr%2Freconnect-loop",
     );
   });
 

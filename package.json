@@ -22,7 +22,9 @@
   "dependencies": {
     "@opencode/plugin": "2.4.5",
     "@opencode/sdk": "2.4.5",
+    "better-auth": "1.7.30",
     "hono": "^4.13.23",
+    "jose": "6.2.13",
     "lucide-react": "^1.88.0",
     "railway": "3.20.3",
     "react": "^19.3.1",

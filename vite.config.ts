@@ -1,3 +1,5 @@
+import { existsSync, readFileSync } from "node:fs";
+import { parseEnv } from "node:util";
 import { cloudflare } from "@cloudflare/vite-plugin";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
@@ -13,7 +15,28 @@ export default defineConfig({
       process.env.WORKERS_CI_COMMIT_SHA ?? process.env.RELAY_BUILD_SHA ?? "local-preview",
     ),
   },
-  plugins: [react(), cloudflare()],
+  server: { host: "127.0.0.1" },
+  plugins: [
+    react(),
+    cloudflare(),
+    {
+      name: "relay:local-guest-access",
+      apply: "serve",
+      configResolved(config) {
+        const vars = {
+          ...process.env,
+          ...parseEnv(existsSync(".dev.vars") ? readFileSync(".dev.vars", "utf8") : ""),
+        };
+
+        if (
+          vars.RELAY_SIMULATION_GUEST_ROLE === "maintainer" &&
+          (config.server.host !== "127.0.0.1" || "RELAY_MAINTAINERS" in vars || vars.AUTH_CLIENT_ID)
+        ) {
+          throw new Error("Guest administration requires loopback and no sign-in settings");
+        }
+      },
+    },
+  ],
   build: {
     minify: "terser",
     terserOptions: {

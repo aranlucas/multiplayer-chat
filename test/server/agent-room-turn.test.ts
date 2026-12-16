@@ -19,7 +19,7 @@ const execution = {
 
 import { AgentRoomCore, type RoomContext, type RoomSocket } from "@/server/agent-room-core";
 import { GitHubPullRequestClient } from "@/server/github-pull-request";
-import { VIEWER_LOGIN_HEADER } from "@/server/room-access";
+import { VIEWER_HEADER } from "@/server/room-access";
 import { RepositoryWorkspace } from "@/server/workspace";
 import { parseServerMessage } from "@/shared/protocol";
 
@@ -61,8 +61,8 @@ async function createRoom(mode: "live" | "simulation" = "live") {
     close: () => {},
     serializeAttachment: () => {},
     deserializeAttachment: () => ({
-      participant: { id: "github:maya", name: "maya", role: "maintainer", color: "blue" },
-      admitted: true,
+      participant: { id: "sidequest:maya", name: "maya", role: "maintainer", color: "blue" },
+      admitted: "sidequest",
     }),
     send: (message: string) => {
       messages.push(parseServerMessage(message));
@@ -88,6 +88,7 @@ async function createRoom(mode: "live" | "simulation" = "live") {
   const env: RoomEnv = {
     CLOUDFLARE_ACCOUNT_ID: "local-test",
     OPENCODE_MODE: mode,
+    RELAY_MAINTAINER_SUBS: "maya",
     OPENCODE_PROVIDER: "opencode-zen",
     OPENCODE_MODEL: "opencode/test-model",
     OPENCODE_ZEN_API_KEY: "mock-only",
@@ -107,7 +108,9 @@ async function createRoom(mode: "live" | "simulation" = "live") {
     send: (message: ClientMessage) => room.webSocketMessage(socket, JSON.stringify(message)),
     snapshot: async () => {
       const request = new Request("https://room.test", {
-        headers: { [VIEWER_LOGIN_HEADER]: "maya" },
+        headers: {
+          [VIEWER_HEADER]: JSON.stringify({ name: "maya", sub: "maya", sessionId: "test" }),
+        },
       });
 
       const message = parseServerMessage(await (await room.fetch(request)).text());
@@ -417,6 +420,7 @@ it("excludes competing work during configuration and releases the guard after fa
   await expect(
     fixture.room.createPullRequest({
       accessToken: "synthetic",
+      sub: "maya",
       login: "maya",
       workspaceRevision: 0,
     }),

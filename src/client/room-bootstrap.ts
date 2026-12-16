@@ -14,7 +14,7 @@ export interface RelayBootstrap {
   draftStorageFailed?: boolean;
 }
 
-/** Asks Relay to create a room. Signed-out visitors sign in with GitHub first. */
+/** Asks Relay to create a room. Signed-out visitors sign in with Sidequest first. */
 export async function createThread(
   controlOrigin = window.location.origin,
   navigate = (url: string) => window.location.assign(url),
@@ -35,7 +35,7 @@ export async function createThread(
 
   if (response.status === 401) {
     const returnTo = `${window.location.pathname}${window.location.search}`;
-    navigate(`/api/auth/github/start?return=${encodeURIComponent(returnTo)}`);
+    navigate(`/api/auth/start?return=${encodeURIComponent(returnTo)}`);
 
     return;
   }
@@ -70,6 +70,7 @@ export async function resolveRelayBootstrap(): Promise<RelayBootstrap> {
     `${controlOrigin}/api/rooms/${encodeURIComponent(roomID)}/handoffs/redeem`,
     {
       method: "POST",
+      credentials: "include",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ token: handoff }),
     },

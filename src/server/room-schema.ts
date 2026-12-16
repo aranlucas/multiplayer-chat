@@ -117,10 +117,6 @@ export function migrateRoomSchema(sql: RoomSql) {
   ensureColumn(sql, "relay_room", "created_by", "TEXT");
   restorePullRequestAssociation(sql);
   releaseSettledGitHubCredential(sql);
-  // Roles used to be chosen by the client; earlier participants keep no claimed authority.
-  sql.exec(
-    "UPDATE relay_participants SET role = 'contributor' WHERE role <> 'contributor' AND id NOT LIKE 'github:%' AND id NOT LIKE 'guest:%'",
-  );
   ensureColumn(sql, "relay_brief", "revision", "INTEGER NOT NULL DEFAULT 0");
   ensureColumn(sql, "relay_brief", "review_status", "TEXT NOT NULL DEFAULT 'draft'");
   ensureColumn(sql, "relay_brief", "review_round", "INTEGER NOT NULL DEFAULT 0");

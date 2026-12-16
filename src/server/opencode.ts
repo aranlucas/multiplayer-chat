@@ -1,6 +1,7 @@
 import type { AgentRoom } from "./agent-room";
 import type { OpenCodeWorkerd } from "@opencode/sdk/workerd";
 import type { OpenCodeModelOption } from "../shared/protocol";
+import type { SharedAuthEnv } from "./shared-auth";
 import type { GitHubOAuthEnv } from "./github-auth";
 import type { RailwaySandboxEnv } from "./railway-sandbox";
 import type { CloudflarePreviewEnv } from "./cloudflare-preview";
@@ -11,7 +12,7 @@ import {
 } from "./ai-gateway";
 
 export interface RoomEnv
-  extends GitHubOAuthEnv, RailwaySandboxEnv, AIGatewayEnv, CloudflarePreviewEnv {
+  extends SharedAuthEnv, GitHubOAuthEnv, RailwaySandboxEnv, AIGatewayEnv, CloudflarePreviewEnv {
   OPENCODE_MODE: "simulation" | "live";
   OPENCODE_PROVIDER: "opencode-zen" | "openrouter" | "cloudflare-workers-ai";
   OPENCODE_ZEN_API_KEY?: string;
@@ -21,7 +22,7 @@ export interface RoomEnv
   OPENCODE_MODEL: string;
   OPENCODE_MODEL_ALLOWLIST?: string;
   RELAY_DEPLOYMENT_WEBHOOK_SECRET?: string;
-  RELAY_MAINTAINERS?: string;
+  RELAY_MAINTAINER_SUBS?: string;
   RELAY_SIMULATION_GUEST_ROLE?: string;
 }
 

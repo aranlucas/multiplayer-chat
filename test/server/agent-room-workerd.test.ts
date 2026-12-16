@@ -2,11 +2,8 @@ import { env, exports } from "cloudflare:workers";
 import { evictDurableObject } from "cloudflare:test";
 import { afterAll, describe, expect, inject, it } from "vitest";
 import { z } from "zod";
-import { sealGitHubCredential } from "@/server/github-auth";
+import { sessionCookie } from "./fixtures/sign-in";
 import { parseServerMessage, type ClientMessage, type ServerMessage } from "@/shared/protocol";
-
-// Matches GITHUB_SESSION_SECRET in fixtures/room-cloudflare.config.ts.
-const sessionKey = { GITHUB_SESSION_SECRET: "synthetic-session-secret" };
 
 describe("room Durable Object runtime", () => {
   const sockets: WebSocket[] = [];
@@ -45,12 +42,97 @@ describe("room Durable Object runtime", () => {
     };
   }
 
+  it.each(["logged-out", "expired"])(
+    "rejects the next socket action for a maintainer whose session is %s",
+    async (state) => {
+      const roomID = await createRoom("owner");
+      const Cookie = await sessionCookie("owner");
+      const owner = await participant(roomID, "owner", { Cookie });
+
+      if (state === "expired") {
+        await env.AUTH_DB.prepare("UPDATE session SET expiresAt=?")
+          .bind(new Date(0).toISOString())
+          .run();
+      } else {
+        await logout(Cookie);
+      }
+
+      const closed = new Promise<number>((resolve) => {
+        owner.socket.addEventListener("close", (event) => resolve(event.code));
+      });
+
+      owner.send({ type: "room.rename", title: "Must not change" });
+      expect(await closed).toBe(4000);
+    },
+  );
+
+  it.each(["action", "broadcast"])(
+    "revokes established sockets after allowlist removal on %s",
+    async (scenario) => {
+      const roomID = await createRoom("owner");
+      const owner = await participant(roomID, "owner", { Cookie: await sessionCookie("owner") });
+      const first = await participant(roomID, "first", { Cookie: await sessionCookie("first") });
+      expect(owner.viewer?.canManage).toBe(true);
+      await env.AGENT_ROOMS.getByName(roomID).removeOwner();
+
+      const closed = new Promise<number>((resolve) => {
+        owner.socket.addEventListener("close", (event) => resolve(event.code));
+      });
+
+      const sender = scenario === "action" ? owner : first;
+      sender.send({ type: "room.rename", title: "Changed after removal" });
+      expect(await closed).toBe(4000);
+
+      const snapshot = await exports.default.fetch(`http://localhost/api/rooms/${roomID}/ws`, {
+        headers: { Cookie: await sessionCookie("first") },
+      });
+
+      const state = parseServerMessage(await snapshot.text());
+
+      if (state.type !== "snapshot") {
+        throw new Error("Expected a room snapshot");
+      }
+
+      expect(state.room?.title === "Changed after removal").toBe(scenario === "broadcast");
+      expect(state.participants?.find((p) => p.id === "sidequest:owner")?.role).toBe("contributor");
+      expect(
+        owner.messages.some(
+          (message) => message.type === "room" && message.room.title === "Changed after removal",
+        ),
+      ).toBe(false);
+    },
+  );
+
+  it("stops broadcasts to signed-out listeners", async () => {
+    const roomID = await createRoom("first");
+    const owner = await participant(roomID, "first", { Cookie: await sessionCookie("first") });
+    const Cookie = await sessionCookie("second");
+    const listener = await participant(roomID, "second", { Cookie });
+
+    await logout(Cookie);
+
+    const closed = new Promise<number>((resolve) => {
+      listener.socket.addEventListener("close", (event) => resolve(event.code));
+    });
+
+    owner.send({ type: "room.rename", title: "Private update" });
+    expect(await closed).toBe(4000);
+    expect(
+      listener.messages.some(
+        (message) => message.type === "room" && message.room.title === "Private update",
+      ),
+    ).toBe(false);
+  });
+
   it("shares changes with two participants, reconnects persisted events, and redeems a one-time unsent-draft handoff", async () => {
     const roomID = await createRoom("first");
     const first = await participant(roomID, "first", { Cookie: await sessionCookie("first") });
     const second = await participant(roomID, "second", { Cookie: await sessionCookie("second") });
-    expect(first.viewer?.participant).toMatchObject({ id: "github:first", role: "maintainer" });
-    expect(second.viewer?.participant).toMatchObject({ id: "github:second", role: "contributor" });
+    expect(first.viewer?.participant).toMatchObject({ id: "sidequest:first", role: "maintainer" });
+    expect(second.viewer?.participant).toMatchObject({
+      id: "sidequest:second",
+      role: "contributor",
+    });
     first.send({ type: "room.rename", title: "Synthetic collaborative room" });
     await waitFor(() =>
       second.messages.some(
@@ -81,13 +163,14 @@ describe("room Durable Object runtime", () => {
       branch: "main",
     });
     expect(snapshot?.participants.map((person) => person.id).toSorted()).toEqual([
-      "github:first",
-      "github:second",
+      "sidequest:first",
+      "sidequest:second",
     ]);
     expect(snapshot?.decisions).toContainEqual(
       expect.objectContaining({ text: "Keep this synthetic decision" }),
     );
 
+    expect(snapshot?.participants.find((p) => p.id === "sidequest:first")?.role).toBe("maintainer");
     const previewOrigin = inject("previewOrigin");
 
     const mismatched = await exports.default.fetch(
@@ -115,9 +198,26 @@ describe("room Durable Object runtime", () => {
 
     expect(publish.status).toBe(200);
 
+    const Cookie = await sessionCookie("second");
+
+    const { revision } = z
+      .object({ revision: z.object({ id: z.string() }) })
+      .parse(await publish.json());
+
+    const spoofed = await exports.default.fetch(
+      `http://localhost/api/rooms/${roomID}/revisions/activate`,
+      {
+        method: "POST",
+        headers: { Origin: "http://localhost", Cookie, "Content-Type": "application/json" },
+        body: JSON.stringify({ revisionID: revision.id, currentOrigin: previewOrigin }),
+      },
+    );
+
+    expect(spoofed.status).toBe(400);
+
     const handoff = await exports.default.fetch(`http://localhost/api/rooms/${roomID}/handoffs`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", Origin: "http://localhost", Cookie },
       body: JSON.stringify({
         participant: { id: "second", name: "second", role: "maintainer" },
         currentOrigin: "http://localhost",
@@ -143,17 +243,20 @@ describe("room Durable Object runtime", () => {
       error: "Room handoff ticket was issued for another preview",
     });
 
-    const redeem = () =>
+    const redeem = (cookie = Cookie) =>
       exports.default.fetch(`http://localhost/api/rooms/${roomID}/handoffs/redeem`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", Origin: previewOrigin },
+        headers: { "Content-Type": "application/json", Origin: previewOrigin, Cookie: cookie },
         body: JSON.stringify({ token }),
       });
 
+    expect((await redeem(await sessionCookie("first"))).status).toBe(403);
+    expect((await redeem("")).status).toBe(403);
     const result = await redeem();
+    expect(result.headers.get("Access-Control-Allow-Credentials")).toBe("true");
     expect(result.status).toBe(200);
     expect(result.headers.get("Access-Control-Allow-Origin")).toBe(previewOrigin);
-    // The claimed role is ignored: a request without a session gets the guest role.
+    // The claimed role is ignored.
     expect(await result.json()).toMatchObject({
       roomID,
       participant: { id: "second", role: "contributor" },
@@ -166,7 +269,11 @@ describe("room Durable Object runtime", () => {
     const roomID = await createRoom("owner");
 
     // A guest cannot claim a role or forge the login header the Worker sets from the session.
-    const guest = await participant(roomID, "mallory", { "X-Relay-GitHub-Login": "owner" });
+    const guest = await participant(roomID, "mallory", {
+      "X-Relay-GitHub-Login": "owner",
+      "X-Relay-Viewer": JSON.stringify({ sub: "owner", name: "owner", sessionId: "fake" }),
+    });
+
     expect(guest.viewer).toMatchObject({
       participant: { id: "guest:mallory", role: "contributor" },
       canManage: false,
@@ -224,12 +331,6 @@ async function refusal(roomID: string, headers: Record<string, string> = {}) {
   return closed;
 }
 
-async function sessionCookie(login: string) {
-  const session = await sealGitHubCredential({ accessToken: "synthetic", login }, sessionKey);
-
-  return `relay_github_session=${session}`;
-}
-
 // Every connection claims maintainer; only the server's session check may grant it.
 function connect(roomID: string, id: string, headers: Record<string, string> = {}) {
   return exports.default.fetch(
@@ -251,4 +352,13 @@ async function waitFor(condition: () => boolean) {
       setTimeout(resolve, 10);
     });
   }
+}
+
+async function logout(Cookie: string) {
+  const response = await exports.default.fetch("http://localhost/api/auth/logout", {
+    method: "POST",
+    headers: { Cookie, Origin: "http://localhost" },
+  });
+
+  expect(response.status).toBe(200);
 }

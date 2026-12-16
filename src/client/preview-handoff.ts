@@ -80,6 +80,7 @@ async function requestHandoff(
     `${controlOrigin}/api/rooms/${encodeURIComponent(roomID)}/handoffs`,
     {
       method: "POST",
+      credentials: "include",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ...state, currentOrigin: window.location.origin }),
       signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),

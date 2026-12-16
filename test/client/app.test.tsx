@@ -196,13 +196,14 @@ describe("GitHub publication", () => {
   it("asks a signed-out visitor to sign in when the room refuses them", () => {
     harness.roomState.rejection = {
       reason: "sign-in-required",
-      message: "Sign in with GitHub to join this live room",
+      message: "Sign in with Sidequest to join this live room",
     };
     renderApp();
 
-    expect(screen.getByText("Sign in with GitHub to join this live room")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Sign in with GitHub" }));
-    expect(harness.github.connect).toHaveBeenCalledOnce();
+    expect(screen.getByText("Sign in with Sidequest to join this live room")).toBeTruthy();
+    expect(
+      screen.getByRole("link", { name: "Sign in with Sidequest" }).getAttribute("href"),
+    ).toContain("/api/auth/start?return=");
     expect(screen.queryByRole("textbox", { name: "Ask or steer the agent" })).toBeNull();
   });
 });

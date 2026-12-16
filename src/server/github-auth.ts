@@ -1,3 +1,4 @@
+import { safeReturnTo } from "./return-to";
 import { textOrFallback } from "../shared/text-fallback";
 import { z } from "zod";
 
@@ -8,6 +9,7 @@ export interface GitHubOAuthEnv {
 }
 
 export interface GitHubSession {
+  sub: string;
   accessToken: string;
   refreshToken?: string;
   expiresAt?: number;
@@ -47,13 +49,18 @@ type CookieOptions = { maxAge: number; path?: string };
 const credentialSchema = z.object({ accessToken: z.string().min(1), login: z.string().min(1) });
 
 const sessionSchema = credentialSchema.extend({
+  sub: z.string().min(1),
   refreshToken: z.string().optional(),
   expiresAt: z.number().optional(),
   refreshTokenExpiresAt: z.number().optional(),
   avatarURL: z.string().optional(),
 });
 
-const stateSchema = z.object({ state: z.string().min(1), returnTo: z.string() });
+const stateSchema = z.object({
+  sub: z.string().min(1),
+  state: z.string().min(1),
+  returnTo: z.string(),
+});
 
 const SESSION_COOKIE = "relay_github_session";
 
@@ -66,12 +73,13 @@ const decoder = new TextDecoder();
 export async function beginGitHubAuthorization(
   request: Request,
   env: GitHubOAuthEnv,
+  sub: string,
 ): Promise<Response> {
   assertConfigured(env);
   const requestURL = new URL(request.url);
   const returnTo = safeReturnTo(requestURL.searchParams.get("return"));
   const state = crypto.randomUUID();
-  const sealedState = await seal({ state, returnTo }, env.GITHUB_SESSION_SECRET);
+  const sealedState = await seal({ sub, state, returnTo }, env.GITHUB_SESSION_SECRET);
   const authorize = new URL("https://github.com/login/oauth/authorize");
   authorize.searchParams.set("client_id", env.GITHUB_OAUTH_CLIENT_ID);
   authorize.searchParams.set("redirect_uri", `${requestURL.origin}/api/auth/github/callback`);
@@ -90,6 +98,7 @@ export async function beginGitHubAuthorization(
 export async function completeGitHubAuthorization(
   request: Request,
   env: GitHubOAuthEnv,
+  sub: string,
 ): Promise<Response> {
   assertConfigured(env);
   const url = new URL(request.url);
@@ -105,7 +114,7 @@ export async function completeGitHubAuthorization(
     JSON.parse(await unseal(sealedState, env.GITHUB_SESSION_SECRET)),
   );
 
-  if (!timingSafeEqual(state, expected.state)) {
+  if (expected.sub !== sub || !timingSafeEqual(state, expected.state)) {
     throw new Error("GitHub authorization state did not match");
   }
 
@@ -120,6 +129,7 @@ export async function completeGitHubAuthorization(
   const now = Date.now();
 
   const session: GitHubSession = {
+    sub,
     accessToken: token.access_token,
     refreshToken: token.refresh_token,
     expiresAt: token.expires_in ? now + token.expires_in * 1_000 : undefined,
@@ -146,6 +156,7 @@ export async function completeGitHubAuthorization(
 export async function readGitHubSession(
   request: Request,
   env: GitHubOAuthEnv,
+  sub: string,
 ): Promise<GitHubSessionResult> {
   if (
     !env.GITHUB_OAUTH_CLIENT_ID ||
@@ -163,6 +174,10 @@ export async function readGitHubSession(
 
   try {
     let session = sessionSchema.parse(JSON.parse(await unseal(value, env.GITHUB_SESSION_SECRET)));
+
+    if (session.sub !== sub) {
+      return {};
+    }
 
     if (session.expiresAt && session.expiresAt <= Date.now() + 60_000) {
       if (
@@ -316,17 +331,6 @@ function assertConfigured(env: GitHubOAuthEnv): asserts env is Required<GitHubOA
   }
 }
 
-function safeReturnTo(value: string | null): string {
-  const base = "https://relay.invalid";
-  const candidate = value?.slice(0, 1_000);
-
-  if (!candidate?.startsWith("/") || new URL(candidate, base).origin !== base) {
-    return "/";
-  }
-
-  return candidate;
-}
-
 async function sessionCookie(session: GitHubSession, secret: string): Promise<string> {
   const maxAge = session.refreshTokenExpiresAt
     ? Math.max(0, Math.floor((session.refreshTokenExpiresAt - Date.now()) / 1_000))
@@ -336,7 +340,7 @@ async function sessionCookie(session: GitHubSession, secret: string): Promise<st
 }
 
 async function seal(
-  value: GitHubSession | z.infer<typeof stateSchema>,
+  value: Pick<GitHubSession, "accessToken" | "login"> | GitHubSession | z.infer<typeof stateSchema>,
   secret: string,
 ): Promise<string> {
   const key = await encryptionKey(secret);

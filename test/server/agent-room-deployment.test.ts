@@ -42,7 +42,7 @@ class PublishingRoom extends TestRoom {
     super(context, {
       ...simulationEnv,
       GITHUB_SESSION_SECRET: "local-test-key",
-      RELAY_MAINTAINERS: "maintainer",
+      RELAY_MAINTAINER_SUBS: "maintainer",
     });
   }
   protected override publishPullRequest() {
@@ -250,7 +250,14 @@ describe("concurrent publication", () => {
     let completion = deferred<PullRequestResult>();
     const publish = vi.fn(() => completion.promise);
     const room = new PublishingRoom(context, publish);
-    const input = { accessToken: "synthetic", login: "maintainer", workspaceRevision: 0 };
+
+    const input = {
+      accessToken: "synthetic",
+      sub: "maintainer",
+      login: "maintainer",
+      workspaceRevision: 0,
+    };
+
     const first = room.createPullRequest(input);
     const second = room.createPullRequest(input);
     expect(publish).toHaveBeenCalledTimes(1);
@@ -272,7 +279,14 @@ describe("concurrent publication", () => {
       .mockResolvedValue(publication("retry"));
 
     const room = new PublishingRoom(context, publish);
-    const input = { accessToken: "synthetic", login: "maintainer", workspaceRevision: 0 };
+
+    const input = {
+      accessToken: "synthetic",
+      sub: "maintainer",
+      login: "maintainer",
+      workspaceRevision: 0,
+    };
+
     await expect(room.createPullRequest(input)).rejects.toThrow("GitHub unavailable");
     await expect(room.createPullRequest(input)).resolves.toEqual(publication("retry"));
   });
@@ -281,7 +295,7 @@ describe("concurrent publication", () => {
 describe("pull request lifecycle", () => {
   it("leaves GitHub untouched if Relay cannot save the publishing credential", async () => {
     const { context, database } = fixture();
-    const room = new TestRoom(context, simulationEnv);
+    const room = new TestRoom(context, { ...simulationEnv, RELAY_MAINTAINER_SUBS: "maintainer" });
     room.seed("room-1", "maintainer");
     room.changeWorkspace([{ path: "src/index.ts", content: "pink" }]);
     database.sql.exec(
@@ -297,6 +311,7 @@ describe("pull request lifecycle", () => {
     await expect(
       room.createPullRequest({
         accessToken: "synthetic",
+        sub: "maintainer",
         login: "maintainer",
         workspaceRevision: 1,
       }),
@@ -310,6 +325,7 @@ describe("pull request lifecycle", () => {
 
     const room = new TestRoom(context, {
       ...simulationEnv,
+      RELAY_MAINTAINER_SUBS: "maintainer",
       GITHUB_SESSION_SECRET: "local-test-key",
     });
 
@@ -329,6 +345,7 @@ describe("pull request lifecycle", () => {
     await expect(
       room.createPullRequest({
         accessToken: "synthetic",
+        sub: "maintainer",
         login: "maintainer",
         workspaceRevision: 2,
       }),

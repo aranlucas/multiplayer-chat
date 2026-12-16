@@ -27,7 +27,7 @@ export function subscribeToRoom(
 ) {
   const endpoint = new URL(`/api/rooms/${roomID}/ws`, controlOrigin);
   endpoint.protocol = endpoint.protocol === "https:" ? "wss:" : "ws:";
-  // The server assigns roles from the GitHub session; guests only suggest an ID and a name.
+  // The server assigns roles from the Relay session; guests only suggest an ID and a name.
   endpoint.search = new URLSearchParams({
     participant: identity.id,
     name: identity.name,
