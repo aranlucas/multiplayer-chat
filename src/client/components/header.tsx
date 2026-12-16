@@ -33,6 +33,9 @@ interface HeaderProps {
   onNewThread: () => void;
   onPause: () => void;
   canConfigure: boolean;
+  /** Maintainers publish; each push is an explicit click with their own GitHub account. */
+  canPublish: boolean;
+  canPause: boolean;
   onConfigure: (repository: string, branch: string) => boolean;
   onConfigureModel: (model: string) => boolean;
   onRenameRoom: (title: string) => boolean;
@@ -51,6 +54,8 @@ export function Header({
   onNewThread,
   onPause,
   canConfigure,
+  canPublish,
+  canPause,
   onConfigure,
   onConfigureModel,
   onRenameRoom,
@@ -59,6 +64,11 @@ export function Header({
   const [shareError, setShareError] = useState<string>();
   const online = participants.filter((participant) => participant.online);
   const running = room?.agentStatus === "running";
+
+  const publishable =
+    canPublish && room !== undefined && room.workspaceRevision > room.publishedWorkspaceRevision;
+
+  const pullRequest = pullRequestAction(publishable, pullRequestURL, githubLogin);
 
   async function share() {
     try {
@@ -117,27 +127,26 @@ export function Header({
       <button
         className="header-button pr-button"
         type="button"
-        aria-label={
-          pullRequestURL
-            ? "View pull request"
-            : githubLogin
-              ? "Create pull request"
-              : "Connect GitHub"
-        }
+        aria-label={pullRequest.description}
         onClick={onPullRequest}
         disabled={
-          (!githubConfigured && !pullRequestURL) ||
           creatingPullRequest ||
-          room?.workspaceStatus !== "ready"
+          (publishable ? !githubConfigured || room.workspaceStatus !== "ready" : !pullRequestURL)
         }
-        title={githubLogin ? `GitHub: @${githubLogin}` : "Connect GitHub to create a pull request"}
+        title={
+          publishable && githubLogin
+            ? `Push workspace revision ${room.workspaceRevision} to GitHub as @${githubLogin}`
+            : githubLogin
+              ? `GitHub: @${githubLogin}`
+              : "Connect GitHub to create a pull request"
+        }
       >
         {creatingPullRequest ? (
           <LoaderCircle className="spin" size={16} />
         ) : (
           <GitPullRequest size={16} />
         )}
-        <span>{pullRequestURL ? "View PR" : githubLogin ? "Create PR" : "Connect GitHub"}</span>
+        <span>{pullRequest.label}</span>
       </button>
       {shareError ? <span role="alert">{shareError}</span> : null}
       <button
@@ -155,13 +164,40 @@ export function Header({
         className="header-button pause-button"
         type="button"
         onClick={onPause}
-        disabled={!running}
+        disabled={!running || !canPause}
       >
         <Pause size={16} />
         <span>Pause agent</span>
       </button>
     </header>
   );
+}
+
+interface PullRequestAction {
+  label: string;
+  description: string;
+}
+
+function pullRequestAction(
+  publishable: boolean,
+  pullRequestURL: string | undefined,
+  githubLogin: string | undefined,
+): PullRequestAction {
+  if (publishable && !githubLogin) {
+    return { label: "Connect GitHub", description: "Connect GitHub" };
+  }
+
+  if (publishable && pullRequestURL) {
+    return { label: "Push to PR", description: "Push changes to the pull request" };
+  }
+
+  if (publishable || !pullRequestURL) {
+    return githubLogin
+      ? { label: "Create PR", description: "Create pull request" }
+      : { label: "Connect GitHub", description: "Connect GitHub" };
+  }
+
+  return { label: "View PR", description: "View pull request" };
 }
 
 type WorkspaceEditor = "repository" | "model" | "title";

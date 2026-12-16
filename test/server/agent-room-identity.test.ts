@@ -30,7 +30,7 @@ describe("Durable Object room identity after hibernation", () => {
     const { room } = wokenRoom("session-42");
 
     const result = await room.createHandoff({
-      participant: { id: "p1", name: "Maya", role: "maintainer" },
+      participant: { id: "p1", name: "Maya" },
       currentOrigin: "https://control.example",
       controlOrigin: "https://control.example",
     });
@@ -53,7 +53,7 @@ describe("Durable Object room identity after hibernation", () => {
     const { room } = wokenRoom(undefined);
 
     const result = await room.createHandoff({
-      participant: { id: "p1", name: "Maya", role: "maintainer" },
+      participant: { id: "p1", name: "Maya" },
       currentOrigin: "https://control.example",
       controlOrigin: "https://control.example",
     });

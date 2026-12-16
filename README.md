@@ -16,7 +16,9 @@ Local product captures of the desktop and mobile room.
 ## How it works
 
 - A Cloudflare Durable Object owns each room’s state, SQLite-backed event history and OpenCode Workerd host. Prompts can be sent immediately (**Steer**) or held for the next turn (**Queue**).
-- A Railway Sandbox provides the persistent, isolated repository workspace used by shell/file tools. GitHub OAuth enables pull-request publication.
+- A Railway Sandbox provides the persistent, isolated repository workspace used by shell/file tools. GitHub OAuth identifies participants and enables pull-request publication.
+- Roles come from the server, never the browser. Signed-in GitHub logins in `RELAY_MAINTAINERS` start rooms; a room's creator and those logins maintain it. Whenever the live agent or a Railway sandbox can run, everyone must sign in to join, and only maintainers prompt, answer or pause the agent, approve its requests, or publish. Each pull-request push is an explicit maintainer action with their own GitHub account.
+- Rooms are created explicitly with a random ID; visiting an unknown room link does not create one. The `/r/reconnect-loop` room linked from the landing page is a read-only demo.
 - Preview handoff verifies the published commit and room protocol before activation, while participants continue using the existing room service.
 
 ## Run locally
@@ -30,9 +32,9 @@ cp .dev.vars.example .dev.vars
 pnpm dev
 ```
 
-The Vite + Cloudflare plugin starts the local Worker and UI. The example variables select deterministic `simulation` mode, so a local room does not need OpenRouter or Railway credentials. Open **https://relay-multiplayer-agent.localhost** (`pnpm dev` runs through [Portless](https://github.com/vercel-labs/portless) (a dev dependency); its first run may ask for `sudo` to bind port 443 and trust a local certificate) and use the reconnect demo at `/r/reconnect-loop` to exercise a room.
+The Vite + Cloudflare plugin starts the local Worker and UI. The example variables select deterministic `simulation` mode, so a local room does not need OpenRouter or Railway credentials. Open **https://relay-multiplayer-agent.localhost** (`pnpm dev` runs through [Portless](https://github.com/vercel-labs/portless) (a dev dependency); its first run may ask for `sudo` to bind port 443 and trust a local certificate) and choose **Start a thread** to create a room. In simulation without Railway, `RELAY_SIMULATION_GUEST_ROLE=maintainer` from the example variables gives signed-out guests maintainer controls.
 
-To use the live OpenCode path, set `OPENCODE_MODE=live` and provide the matching provider key (`OPENROUTER_API_KEY`, `OPENCODE_ZEN_API_KEY`, or `CLOUDFLARE_API_TOKEN`), a Railway token/API token, and `RAILWAY_ENVIRONMENT_ID`. `OPENCODE_MODEL` and `OPENCODE_MODEL_ALLOWLIST` select the permitted model IDs. GitHub OAuth is only needed for pull-request publication.
+To use the live OpenCode path, set `OPENCODE_MODE=live` and provide the matching provider key (`OPENROUTER_API_KEY`, `OPENCODE_ZEN_API_KEY`, or `CLOUDFLARE_API_TOKEN`), a Railway token/API token, and `RAILWAY_ENVIRONMENT_ID`. `OPENCODE_MODEL` and `OPENCODE_MODEL_ALLOWLIST` select the permitted model IDs. Live mode, and simulation with Railway configured, also need GitHub OAuth (`GITHUB_OAUTH_CLIENT_ID`, `GITHUB_OAUTH_CLIENT_SECRET`, `GITHUB_SESSION_SECRET`) and your login in `RELAY_MAINTAINERS`: without them no one can start a room.
 
 OpenRouter can optionally run through [Cloudflare AI Gateway](https://developers.cloudflare.com/ai-gateway/usage/providers/openrouter/). Set `CLOUDFLARE_AI_GATEWAY_ID` to an existing gateway slug and `CLOUDFLARE_ACCOUNT_ID` to its account ID; keep `OPENROUTER_API_KEY` and the `openrouter/` model IDs. For an authenticated gateway, also provide `CLOUDFLARE_AI_GATEWAY_TOKEN` as a secret with gateway Run permission. The example variables document these options. Invalid gateway configuration is reported by `/api/health` and rejected at runner initialization.
 

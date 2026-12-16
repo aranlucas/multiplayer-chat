@@ -11,7 +11,7 @@ The run was non-interactive and nobody picked findings, so **the default selecti
 | [002](002-publish-as-second-participant.md)         | Let a second participant publish when the PR lives on another user's fork      | P2       | M      | 001        | TODO                      |
 | [003](003-preserve-file-modes-in-pull-requests.md)  | Preserve executable file modes in published trees                              | P2       | M      | —          | TODO                      |
 | [004](004-report-truncated-remote-workspace.md)     | Report a truncated Workers-native workspace instead of silently dropping files | P3       | S      | —          | TODO                      |
-| [005](005-constant-time-deployment-webhook-auth.md) | Constant-time deployment callback secret comparison                            | P3       | S      | —          | TODO                      |
+| [005](005-constant-time-deployment-webhook-auth.md) | Constant-time deployment callback secret comparison                            | P3       | S      | —          | DONE (room access PR)     |
 
 Status values: TODO | IN PROGRESS | DONE | BLOCKED (with reason) | REJECTED (with rationale)
 
@@ -30,9 +30,9 @@ This is a substantial correctness bug in the feature the repo exists for: hand o
 
 ## Findings considered and rejected
 
-- Role checks missing on `question.reply`, `agent.pause` and brief review: roles are query-selected by design (see `docs/reliability-audit.md`, "Rejected hypotheses"). They are not an authorization boundary.
-- `handoffCors` reflects any Origin: no credentials are allowed, and tickets are hashed, origin-bound, one-use and expire after 60 s.
-- `/local-preview` hostname gate: Workers routes by zone hostname, and the route is enabled only in simulation mode or on loopback.
+- Role checks missing on `question.reply`, `agent.pause` and brief review: roles are query-selected by design (see `docs/reliability-audit.md`, "Rejected hypotheses"). They are not an authorization boundary. **Superseded:** roles now come from the GitHub session and gate prompting, answering, pausing and publication in live rooms.
+- `handoffCors` reflects any Origin: no credentials are allowed, and tickets are hashed, origin-bound, one-use and expire after 60 s. **Superseded:** handoff routes now answer only Relay and the room's verified preview origins.
+- `/local-preview` hostname gate: Workers routes by zone hostname, and the route is enabled only in simulation mode or on loopback. **Superseded:** the route is now limited to local hostnames in every mode, because a registered preview moves every participant.
 - `pnpm audit` high advisory for `minimatch` (only through `@opencode/sdk > @opencode/util > @npmcli/*`): it's on a config-loading path that takes no user-controlled globs. Leave it to Dependabot.
 - Permission replies aren't forwarded to the OpenCode runner (`replyToPermission` only updates SQLite). The live config is allow-all with `execute` denied (`src/server/opencode.ts:175-178`), so OpenCode never asks and no turn can hang. Investigate only if an `ask` rule is ever added.
 

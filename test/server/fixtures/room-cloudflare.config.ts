@@ -16,6 +16,10 @@ export default defineConfig({
       OPENCODE_PROVIDER: bindings.text("opencode-zen"),
       OPENCODE_MODEL: bindings.text("opencode/test-model"),
       CLOUDFLARE_ACCOUNT_ID: bindings.text("synthetic-local"),
+      // Synthetic OAuth settings so the room runtime can read signed-in sessions.
+      GITHUB_OAUTH_CLIENT_ID: bindings.text("synthetic-client"),
+      GITHUB_OAUTH_CLIENT_SECRET: bindings.text("synthetic-client-secret"),
+      GITHUB_SESSION_SECRET: bindings.text("synthetic-session-secret"),
     },
   },
 });

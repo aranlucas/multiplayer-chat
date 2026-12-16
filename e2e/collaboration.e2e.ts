@@ -7,9 +7,11 @@ test("independent same-name visitors retain separate identities and shared plann
   browser,
   screen,
 }) => {
-  const room = `audit-${crypto.randomUUID()}`;
-  await app.open(`/r/${room}?name=Alice`);
+  // Rooms are created by the server; an unknown link never creates one.
+  await app.open("/?name=Alice");
+  await screen.getByRole("button", "Start a thread").first().tap();
   await expect(screen.getByRole("button", "Edit implementation brief")).toBeVisible();
+  const room = await browser.evaluate(() => window.location.pathname.split("/")[2] ?? "");
 
   await expect(browser.locator(".participant-row")).toHaveCount(1);
 

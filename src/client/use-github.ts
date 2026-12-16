@@ -78,55 +78,59 @@ export function useGitHub(roomID: string, controlOrigin = window.location.origin
     );
   }, [controlOrigin]);
 
-  const createPullRequest = useCallback(async (): Promise<string | undefined> => {
-    if (creatingRef.current) {
-      return undefined;
-    }
-
-    creatingRef.current = true;
-    setState((current) => ({ ...current, creating: true, error: undefined }));
-
-    try {
-      const response = await fetch(
-        `${controlOrigin}/api/rooms/${encodeURIComponent(roomID)}/pull-requests`,
-        {
-          method: "POST",
-          credentials: "same-origin",
-          headers: { "Content-Type": "application/json" },
-          body: "{}",
-        },
-      );
-
-      if (!response.ok) {
-        throw await responseError(response, "Pull request creation failed");
+  /** Publishes exactly the workspace revision the maintainer reviewed and chose to push. */
+  const createPullRequest = useCallback(
+    async (workspaceRevision: number): Promise<string | undefined> => {
+      if (creatingRef.current) {
+        return undefined;
       }
 
-      const result = z
-        .object({
-          pullRequest: z.object({ url: z.string() }).optional(),
-          error: z.string().optional(),
-        })
-        .parse(await response.json());
+      creatingRef.current = true;
+      setState((current) => ({ ...current, creating: true, error: undefined }));
 
-      if (!result.pullRequest) {
-        throw new Error(textOrFallback(result.error, "Pull request creation failed"));
+      try {
+        const response = await fetch(
+          `${controlOrigin}/api/rooms/${encodeURIComponent(roomID)}/pull-requests`,
+          {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ workspaceRevision }),
+          },
+        );
+
+        if (!response.ok) {
+          throw await responseError(response, "Pull request creation failed");
+        }
+
+        const result = z
+          .object({
+            pullRequest: z.object({ url: z.string() }).optional(),
+            error: z.string().optional(),
+          })
+          .parse(await response.json());
+
+        if (!result.pullRequest) {
+          throw new Error(textOrFallback(result.error, "Pull request creation failed"));
+        }
+
+        setState((current) => ({ ...current, creating: false }));
+        creatingRef.current = false;
+
+        return result.pullRequest.url;
+      } catch (error) {
+        setState((current) => ({
+          ...current,
+          creating: false,
+          error: errorMessage(error),
+        }));
+        creatingRef.current = false;
+
+        return undefined;
       }
-
-      setState((current) => ({ ...current, creating: false }));
-      creatingRef.current = false;
-
-      return result.pullRequest.url;
-    } catch (error) {
-      setState((current) => ({
-        ...current,
-        creating: false,
-        error: errorMessage(error),
-      }));
-      creatingRef.current = false;
-
-      return undefined;
-    }
-  }, [controlOrigin, roomID]);
+    },
+    [controlOrigin, roomID],
+  );
 
   return { state, connect, createPullRequest };
 }

@@ -47,5 +47,6 @@
     "RAILWAY_SANDBOX_REGION": "us-west2",
     "RAILWAY_SANDBOX_IDLE_TIMEOUT_MINUTES": "120",
     "GITHUB_OAUTH_CLIENT_ID": "Ov23li43DfrritRncWry",
+    "RELAY_MAINTAINERS": "aranlucas",
   },
 }

@@ -21,6 +21,8 @@ export interface RoomEnv
   OPENCODE_MODEL: string;
   OPENCODE_MODEL_ALLOWLIST?: string;
   RELAY_DEPLOYMENT_WEBHOOK_SECRET?: string;
+  RELAY_MAINTAINERS?: string;
+  RELAY_SIMULATION_GUEST_ROLE?: string;
 }
 
 export interface WorkerEnv extends RoomEnv {

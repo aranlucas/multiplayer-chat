@@ -10,8 +10,22 @@ import {
 import {
   migrateRoomSchema,
   hideRelayTablesForOpenCodeBootstrap,
+  releaseSettledGitHubCredential,
   restoreRelayTables,
 } from "./room-schema";
+import {
+  DEMO_READ_ONLY_NOTICE,
+  LIVE_PROMPT_DENIED,
+  participantRole,
+  rejectedSocket,
+  roomCapabilities,
+  roomMode,
+  sameHost,
+  viewerIdentity,
+  viewerLogin,
+  type RoomAdmission,
+  type RoomMode,
+} from "./room-access";
 import { textOrFallback } from "../shared/text-fallback";
 import { z } from "zod";
 import type { RoomStorage } from "./storage";
@@ -28,6 +42,7 @@ import {
   actorSchema,
   DEFAULT_BRANCH,
   DEFAULT_REPOSITORY,
+  DEMO_ROOM_ID,
   PARTICIPANT_COLORS,
   parseClientMessage,
   queuedPrompts,
@@ -41,6 +56,7 @@ import {
   type RoomDecision,
   type RoomRevision,
   type RoomSnapshot,
+  type RoomViewer,
   type ServerMessage,
   type TimelineEvent,
 } from "../shared/protocol";
@@ -72,9 +88,13 @@ import { sealGitHubCredential, unsealGitHubCredential } from "./github-auth";
 type CreatePullRequestInput = {
   accessToken: string;
   login: string;
+  /** The workspace revision the maintainer reviewed and chose to publish. */
+  workspaceRevision: number;
   title?: string;
   body?: string;
 };
+
+type CreateRoomInput = { roomID: string; creator?: string };
 
 type RecordDeploymentInput = {
   commitSHA: string;
@@ -91,7 +111,9 @@ type CreateLocalPreviewInput = {
 };
 
 type CreateHandoffInput = {
-  participant: HandoffParticipant;
+  participant: Pick<HandoffParticipant, "id" | "name">;
+  /** The GitHub login from the request's session, when the browser sent one. */
+  login?: string;
   clientState?: HandoffClientState;
   currentOrigin: string;
   controlOrigin: string;
@@ -128,6 +150,10 @@ type RevisionSequenceRow = { sequence: number };
 
 type GitHubCredentialRow = { github_credential: string | null };
 
+type RoomCreatorRow = { created_by: string | null };
+
+type PreviewURLRow = { preview_url: string };
+
 type RoomRow = {
   room_id: string;
   title: string;
@@ -148,12 +174,21 @@ type RoomRow = {
   published_workspace_revision: number;
   github_credential: string | null;
   title_auto: number;
+  created_by: string | null;
 };
 
-const socketAttachmentSchema = z.object({ participant: actorSchema });
+// `admitted` marks sockets whose role the server assigned; older client-chosen roles are ignored.
+const socketAttachmentSchema = z.object({ participant: actorSchema, admitted: z.literal(true) });
 
 interface SocketAttachment {
   participant: Pick<Participant, "id" | "name" | "role" | "color">;
+  admitted: true;
+}
+
+function admittedSocket(socket: Pick<RoomSocket, "deserializeAttachment">) {
+  const attachment = socketAttachmentSchema.safeParse(socket.deserializeAttachment());
+
+  return attachment.success ? attachment.data : undefined;
 }
 
 interface EventRow {
@@ -330,10 +365,46 @@ export class AgentRoomCore {
     }
   }
 
+  /** Opens an existing room; only the read-only demo room is created on first visit. */
   // eslint-disable-next-line require-await, typescript/require-await -- Preserve the async API: validation and storage failures must reject the returned promise.
-  async initialize(roomID: string): Promise<void> {
-    this.ensureRoom(this.ctx.id.name ?? roomID);
+  async initialize(roomID: string): Promise<boolean> {
+    if (!this.roomExists()) {
+      if ((this.ctx.id.name ?? roomID) !== DEMO_ROOM_ID) {
+        return false;
+      }
 
+      this.ensureRoom(DEMO_ROOM_ID);
+    }
+
+    // The demo room never prepares a repository workspace or sandbox.
+    if (!this.mode().demo) {
+      this.prepareWorkspace();
+    }
+
+    return true;
+  }
+
+  // eslint-disable-next-line require-await, typescript/require-await -- Preserve the async API: validation and storage failures must reject the returned promise.
+  async create(input: CreateRoomInput): Promise<void> {
+    if (this.roomExists()) {
+      throw new Error("Room already exists");
+    }
+
+    this.ensureRoom(this.ctx.id.name ?? input.roomID, input.creator);
+    this.prepareWorkspace();
+  }
+
+  /** Origins of this room's verified previews, which may hand participants off and reconnect. */
+  allowsOrigin(origin: string): boolean {
+    return this.ctx.storage.sql
+      .exec<PreviewURLRow>(
+        "SELECT preview_url FROM relay_revisions WHERE status = 'ready' AND preview_url IS NOT NULL",
+      )
+      .toArray()
+      .some((row) => URL.parse(row.preview_url)?.origin === origin);
+  }
+
+  private prepareWorkspace() {
     if (this.getRoom().workspaceStatus !== "ready") {
       this.ctx.waitUntil(
         this.workspace
@@ -349,6 +420,14 @@ export class AgentRoomCore {
   }
 
   async createPullRequest(input: CreatePullRequestInput): Promise<PullRequestResult> {
+    if (this.mode().demo) {
+      throw new Error(DEMO_READ_ONLY_NOTICE);
+    }
+
+    if (participantRole(input.login, this.roomCreator(), this.env) !== "maintainer") {
+      throw new Error("Only room maintainers can publish its changes");
+    }
+
     if (this.repositoryConfiguration) {
       throw new Error("Wait for repository configuration before publishing");
     }
@@ -376,6 +455,14 @@ export class AgentRoomCore {
     sealedCredential: string,
   ): Promise<PullRequestResult> {
     const workspace = await this.workspace.pullRequestWorkspace();
+
+    // Publish exactly what the maintainer confirmed, never edits that arrived afterwards.
+    if (workspace.workspaceRevision !== input.workspaceRevision) {
+      throw new Error(
+        "The workspace changed after you chose to publish. Review the latest changes and publish again.",
+      );
+    }
+
     const room = this.getRoom();
     const title = cleanPullRequestText(input.title, `Relay: ${room.title}`, 160);
 
@@ -459,27 +546,6 @@ export class AgentRoomCore {
     return result;
   }
 
-  async publishSavedPullRequest(): Promise<PullRequestResult | undefined> {
-    let result: PullRequestResult | undefined;
-
-    for (;;) {
-      const room = this.getRoom();
-
-      if (room.workspaceRevision <= room.publishedWorkspaceRevision) {
-        return result;
-      }
-
-      const credential = this.githubCredential();
-
-      if (!credential) {
-        return result;
-      }
-
-      // eslint-disable-next-line no-await-in-loop -- Publish each captured revision before checking for newer workspace edits.
-      result = await this.createPullRequest(await unsealGitHubCredential(credential, this.env));
-    }
-  }
-
   // eslint-disable-next-line require-await, typescript/require-await -- Preserve the async API: validation and storage failures must reject the returned promise.
   async recordDeployment(input: RecordDeploymentInput): Promise<RoomRevision> {
     const revision = this.revisionForCommit(input.commitSHA);
@@ -517,6 +583,8 @@ export class AgentRoomCore {
     }
 
     if (input.status === "ready" || input.status === "failed") {
+      releaseSettledGitHubCredential(this.ctx.storage.sql);
+
       const event = this.insertEvent({
         id: `deployment:${updated.id}:${input.status}`,
         kind: "system",
@@ -610,7 +678,10 @@ export class AgentRoomCore {
       revision.id,
       target.origin,
       JSON.stringify({
-        participant: input.participant,
+        participant: {
+          ...input.participant,
+          role: participantRole(input.login, this.roomCreator(), this.env),
+        },
         clientState: validateHandoffClientState(input.clientState),
       }),
       expiresAt,
@@ -816,39 +887,80 @@ export class AgentRoomCore {
 
   // eslint-disable-next-line require-await, typescript/require-await -- Preserve the async API: validation and storage failures must reject the returned promise.
   async fetch(request: Request): Promise<Response> {
+    const admission = this.admit(request);
+
     if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
-      return Response.json(this.snapshot());
+      return admission.ok
+        ? Response.json(this.snapshot(admission.viewer))
+        : Response.json({ error: admission.error }, { status: admission.status });
     }
 
-    const url = new URL(request.url);
-    const name = url.searchParams.get("name") ?? "Guest";
-    const id = url.searchParams.get("participant") ?? crypto.randomUUID();
-    const requestedRole = url.searchParams.get("role");
-    const role = requestedRole === "contributor" ? "contributor" : "maintainer";
-    const colorIndex = Math.abs(hashCode(id)) % PARTICIPANT_COLORS.length;
+    if (!admission.ok) {
+      return rejectedSocket(admission.closeCode, admission.error);
+    }
 
-    const participant = {
-      id,
-      name,
-      role,
-      color: PARTICIPANT_COLORS[colorIndex],
-    } as const;
-
+    const { participant } = admission.viewer;
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair);
     this.ctx.acceptWebSocket(server);
-    server.serializeAttachment({ participant } satisfies SocketAttachment);
+    server.serializeAttachment({ participant, admitted: true } satisfies SocketAttachment);
     this.upsertParticipant(participant);
-    server.send(JSON.stringify(this.snapshot()));
+    server.send(JSON.stringify(this.snapshot(admission.viewer)));
     this.broadcastPresence();
 
     return new Response(null, { status: 101, webSocket: client });
   }
 
-  async webSocketMessage(socket: RoomSocket, raw: string | ArrayBuffer): Promise<void> {
-    const attachment = socketAttachmentSchema.nullable().parse(socket.deserializeAttachment());
+  /** Decides who a connection is and what it may do, from the session login the Worker verified. */
+  protected admit(request: Request): RoomAdmission {
+    if (!this.roomExists()) {
+      return { ok: false, status: 404, closeCode: 4404, error: "Room not found" };
+    }
 
+    const url = new URL(request.url);
+    const origin = request.headers.get("Origin");
+
+    // Session cookies reach other same-site pages too, so only Relay and this room's previews join.
+    if (origin && !sameHost(origin, url) && !this.allowsOrigin(origin)) {
+      return { ok: false, status: 403, closeCode: 4403, error: "This page cannot join the room" };
+    }
+
+    const mode = this.mode();
+    const login = viewerLogin(request);
+
+    if (mode.restricted && !mode.demo && !login) {
+      return {
+        ok: false,
+        status: 401,
+        closeCode: 4401,
+        error: "Sign in with GitHub to join this live room",
+      };
+    }
+
+    const identity = viewerIdentity(
+      login,
+      url.searchParams.get("participant"),
+      url.searchParams.get("name"),
+    );
+
+    const role = participantRole(login, this.roomCreator(), this.env);
+
+    const participant = {
+      ...identity,
+      role,
+      color: PARTICIPANT_COLORS[Math.abs(hashCode(identity.id)) % PARTICIPANT_COLORS.length],
+    };
+
+    return { ok: true, viewer: { participant, ...roomCapabilities(role, mode) } };
+  }
+
+  async webSocketMessage(socket: RoomSocket, raw: string | ArrayBuffer): Promise<void> {
+    const attachment = admittedSocket(socket);
+
+    // Sockets opened before server-assigned roles carry a client-chosen role: make them rejoin.
     if (!attachment) {
+      socket.close(4000, "Rejoin the room");
+
       return;
     }
 
@@ -866,7 +978,7 @@ export class AgentRoomCore {
 
   // eslint-disable-next-line require-await, typescript/require-await -- Preserve the async API: validation and storage failures must reject the returned promise.
   async webSocketClose(socket: RoomSocket): Promise<void> {
-    const attachment = socketAttachmentSchema.nullable().parse(socket.deserializeAttachment());
+    const attachment = admittedSocket(socket);
 
     if (attachment) {
       this.ctx.storage.sql.exec(
@@ -883,24 +995,46 @@ export class AgentRoomCore {
     await this.webSocketClose(socket);
   }
 
-  protected ensureRoom(roomID: string) {
-    const existing = this.ctx.storage.sql
-      .exec<SqlCountRow>("SELECT COUNT(*) AS count FROM relay_room")
-      .one();
-
-    if (existing.count) {
+  protected ensureRoom(roomID: string, createdBy?: string) {
+    if (this.roomExists()) {
       return;
     }
 
     this.ctx.storage.sql.exec(
-      "INSERT INTO relay_room (singleton, room_id, title, repository, branch, agent_status, workspace_status) VALUES (1, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO relay_room (singleton, room_id, title, repository, branch, agent_status, workspace_status, created_by) VALUES (1, ?, ?, ?, ?, ?, ?, ?)",
       roomID,
       "Investigate reconnect loop",
       DEFAULT_REPOSITORY,
       DEFAULT_BRANCH,
       "idle",
       "cloning",
+      createdBy ?? null,
     );
+  }
+
+  protected roomExists(): boolean {
+    return (
+      this.ctx.storage.sql.exec<SqlCountRow>("SELECT COUNT(*) AS count FROM relay_room").one()
+        .count > 0
+    );
+  }
+
+  protected roomCreator(): string | undefined {
+    return (
+      this.ctx.storage.sql
+        .exec<RoomCreatorRow>("SELECT created_by FROM relay_room WHERE singleton = 1")
+        .toArray()[0]?.created_by ?? undefined
+    );
+  }
+
+  protected mode(): RoomMode {
+    return roomMode(this.env, this.roomID);
+  }
+
+  private requirePrompt(participant: SocketAttachment["participant"]) {
+    if (!roomCapabilities(participant.role, this.mode()).canPrompt) {
+      throw new Error(LIVE_PROMPT_DENIED);
+    }
   }
 
   protected async handleClientMessage(
@@ -912,6 +1046,10 @@ export class AgentRoomCore {
       this.send(socket, { type: "ack" });
 
       return;
+    }
+
+    if (this.mode().demo) {
+      throw new Error(DEMO_READ_ONLY_NOTICE);
     }
 
     if (message.type === "permission.reply") {
@@ -926,6 +1064,7 @@ export class AgentRoomCore {
     }
 
     if (message.type === "question.reply" || message.type === "question.cancel") {
+      this.requirePrompt(participant);
       const sessionID = this.getRoom().opencodeSessionID;
 
       if (!this.runner || !sessionID || message.sessionID !== sessionID) {
@@ -1043,6 +1182,7 @@ export class AgentRoomCore {
     }
 
     if (message.type === "agent.pause") {
+      this.requirePrompt(participant);
       const room = this.getRoom();
       this.turns.pause();
 
@@ -1226,6 +1366,8 @@ export class AgentRoomCore {
 
       return;
     }
+
+    this.requirePrompt(participant);
 
     if (this.repositoryConfiguration) {
       throw new Error("Wait for repository configuration before sending a prompt");
@@ -1452,10 +1594,6 @@ export class AgentRoomCore {
       this.ctx.storage.sql.exec(
         "UPDATE relay_room SET workspace_revision = workspace_revision + 1 WHERE singleton = 1",
       );
-    }
-
-    if (turn.isRunning() && result.status === "succeeded") {
-      await this.publishSavedPullRequest();
     }
 
     return result.status;
@@ -1699,7 +1837,7 @@ export class AgentRoomCore {
   protected getParticipants(): Participant[] {
     const onlineIDs = new Set(
       this.ctx.getWebSockets().flatMap((socket) => {
-        const attachment = socketAttachmentSchema.nullable().parse(socket.deserializeAttachment());
+        const attachment = admittedSocket(socket);
 
         return attachment ? [attachment.participant.id] : [];
       }),
@@ -1879,7 +2017,7 @@ export class AgentRoomCore {
       pullRequestRepository: row.pull_request_repository ?? undefined,
       pullRequestHeadSHA: row.pull_request_head_sha ?? undefined,
       titleAuto: row.title_auto !== 0,
-      autoPublishConfigured: Boolean(row.github_credential),
+      autoPublishConfigured: false,
       latestRevision: this.latestRevision(),
       activeRevision: this.activeRevision(),
     };
@@ -1992,11 +2130,12 @@ export class AgentRoomCore {
       }));
   }
 
-  protected snapshot(): RoomSnapshot {
+  protected snapshot(viewer?: RoomViewer): RoomSnapshot {
     const events = this.getEvents();
 
     return {
       type: "snapshot",
+      viewer,
       room: this.getRoom(),
       models: this.configuredOpenCodeModels(),
       participants: this.getParticipants(),

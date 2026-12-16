@@ -136,6 +136,13 @@ textarea {
   line-height: 1.5;
 }
 
+.room-notice {
+  margin: 8px 20px 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
 code,
 pre {
   font-family: ui-monospace, ui-monospace, monospace;
@@ -196,6 +203,18 @@ pre {
 
 .handoff-error a {
   color: var(--lime);
+}
+
+.handoff-error button {
+  justify-self: center;
+  margin-bottom: 12px;
+  padding: 8px 14px;
+  border: 1px solid var(--lime);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--lime);
+  font: inherit;
+  cursor: pointer;
 }
 
 @keyframes transition-pulse {

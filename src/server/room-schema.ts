@@ -114,7 +114,13 @@ export function migrateRoomSchema(sql: RoomSql) {
   ensureColumn(sql, "relay_room", "title_auto", "INTEGER NOT NULL DEFAULT 1");
   ensureColumn(sql, "relay_room", "workspace_revision", "INTEGER NOT NULL DEFAULT 0");
   ensureColumn(sql, "relay_room", "published_workspace_revision", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn(sql, "relay_room", "created_by", "TEXT");
   restorePullRequestAssociation(sql);
+  releaseSettledGitHubCredential(sql);
+  // Roles used to be chosen by the client; earlier participants keep no claimed authority.
+  sql.exec(
+    "UPDATE relay_participants SET role = 'contributor' WHERE role <> 'contributor' AND id NOT LIKE 'github:%' AND id NOT LIKE 'guest:%'",
+  );
   ensureColumn(sql, "relay_brief", "revision", "INTEGER NOT NULL DEFAULT 0");
   ensureColumn(sql, "relay_brief", "review_status", "TEXT NOT NULL DEFAULT 'draft'");
   ensureColumn(sql, "relay_brief", "review_round", "INTEGER NOT NULL DEFAULT 0");
@@ -207,5 +213,17 @@ export function restorePullRequestAssociation(sql: RoomSql) {
       ))
     WHERE singleton = 1 AND pull_request_number IS NOT NULL
       AND (pull_request_url IS NULL OR pull_request_branch IS NULL)
+  `);
+}
+
+// A publication's sealed token only polls that commit's deployment; drop it once it settles.
+export function releaseSettledGitHubCredential(sql: RoomSql) {
+  sql.exec(`
+    UPDATE relay_room SET github_credential = NULL
+    WHERE singleton = 1 AND github_credential IS NOT NULL
+      AND NOT EXISTS (
+        SELECT 1 FROM relay_revisions
+        WHERE commit_sha = relay_room.pull_request_head_sha AND status IN ('waiting', 'building')
+      )
   `);
 }

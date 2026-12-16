@@ -24,6 +24,7 @@
     "test/shared",
     "test/scripts",
     "test/worker.test.ts",
-    "test/setup-network.ts"
+    "test/setup-network.ts",
+    "test/setup-workers-crypto.ts"
   ]
 }

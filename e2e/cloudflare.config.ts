@@ -22,6 +22,8 @@ export default defineConfig({
       ),
       CLOUDFLARE_ACCOUNT_ID: bindings.text("local"),
       GITHUB_OAUTH_CLIENT_ID: bindings.text(""),
+      // Signed-out local guests get maintainer controls; ignored in live mode.
+      RELAY_SIMULATION_GUEST_ROLE: bindings.text("maintainer"),
       AGENT_ROOMS: bindings.durableObject({
         worker: "relay-multiplayer-agent-e2e",
         exportName: "AgentRoom",

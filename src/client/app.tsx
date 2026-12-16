@@ -1,10 +1,11 @@
 import { avatarStyle } from "./avatar-style";
 import { usePreviewHandoff } from "./use-preview-handoff";
 import type { Participant, QueuedPrompt } from "../shared/protocol";
-import { useEffect, useRef, useState } from "react";
-import { useRoom } from "./use-room";
+import { useState } from "react";
+import { useRoom, type RoomState } from "./use-room";
 import { useGitHub } from "./use-github";
-import { createThread, type RelayBootstrap } from "./room-bootstrap";
+import { useStartThread } from "./use-start-thread";
+import type { RelayBootstrap } from "./room-bootstrap";
 import { ActivityRail } from "./components/activity-rail";
 import { CollaborationRail } from "./components/collaboration-rail";
 import { Composer } from "./components/composer";
@@ -36,6 +37,11 @@ interface MobilePeopleProps {
 
 interface MobileQueueProps {
   queue: QueuedPrompt[];
+}
+
+interface RoomRefusalProps {
+  rejection: NonNullable<RoomState["rejection"]>;
+  onSignIn: () => void;
 }
 
 const connectionAnnouncement = {
@@ -103,76 +109,29 @@ function RoomSession({
     revision: state.room?.latestRevision,
   });
 
+  const thread = useStartThread(controlOrigin);
   const { transitioning } = handoff;
-  const attemptedPublication = useRef<string | undefined>(undefined);
-  const previousGithubError = useRef<string | undefined>(undefined);
   const pendingPermission = state.permissions.find((permission) => permission.status === "pending");
-  const canApprove = identity.role === "maintainer";
-  const authenticated = github.state.authenticated;
-  const creating = github.state.creating;
-  const githubError = github.state.error;
-  const createPullRequest = github.createPullRequest;
-  const agentStatus = state.room?.agentStatus;
-  const autoPublishConfigured = state.room?.autoPublishConfigured;
-  const workspaceRevision = state.room?.workspaceRevision;
-  const publishedWorkspaceRevision = state.room?.publishedWorkspaceRevision;
-  const repository = state.room?.repository;
-  const branch = state.room?.branch;
-
-  useEffect(() => {
-    if (previousGithubError.current && !githubError && !creating) {
-      attemptedPublication.current = undefined;
-    }
-
-    previousGithubError.current = githubError;
-
-    if (
-      !authenticated ||
-      creating ||
-      agentStatus !== "idle" ||
-      autoPublishConfigured ||
-      workspaceRevision === undefined ||
-      publishedWorkspaceRevision === undefined ||
-      repository === undefined ||
-      branch === undefined ||
-      workspaceRevision <= publishedWorkspaceRevision
-    ) {
-      return;
-    }
-
-    const publicationKey = `${roomID}:${repository}:${branch}:${workspaceRevision}`;
-
-    if (attemptedPublication.current === publicationKey) {
-      return;
-    }
-
-    if (githubError && attemptedPublication.current === undefined) {
-      return;
-    }
-
-    attemptedPublication.current = publicationKey;
-    void createPullRequest();
-  }, [
-    authenticated,
-    creating,
-    githubError,
-    createPullRequest,
-    roomID,
-    agentStatus,
-    autoPublishConfigured,
-    workspaceRevision,
-    publishedWorkspaceRevision,
-    repository,
-    branch,
-  ]);
+  // The server decides what this connection may do; until it says so, offer nothing.
+  const canManage = state.viewer?.canManage ?? false;
+  const canPrompt = state.viewer?.canPrompt ?? false;
 
   function reply(id: string, response: "once" | "reject") {
     actions.reply(id, response);
   }
 
+  // Nothing is pushed automatically: each push is this maintainer confirming the revision on screen.
   async function handlePullRequest() {
-    if (state.room?.pullRequestURL) {
-      window.open(state.room.pullRequestURL, "_blank", "noopener,noreferrer");
+    const room = state.room;
+
+    if (!room) {
+      return;
+    }
+
+    if (!canManage || room.workspaceRevision <= room.publishedWorkspaceRevision) {
+      if (room.pullRequestURL) {
+        window.open(room.pullRequestURL, "_blank", "noopener,noreferrer");
+      }
 
       return;
     }
@@ -183,7 +142,11 @@ function RoomSession({
       return;
     }
 
-    await github.createPullRequest();
+    await github.createPullRequest(room.workspaceRevision);
+  }
+
+  if (state.rejection) {
+    return <RoomRefusal rejection={state.rejection} onSignIn={github.connect} />;
   }
 
   return (
@@ -203,9 +166,11 @@ function RoomSession({
         onPullRequest={() => {
           void handlePullRequest();
         }}
-        onNewThread={createThread}
+        onNewThread={thread.start}
         onPause={actions.pause}
-        canConfigure={identity.role === "maintainer"}
+        canConfigure={canManage}
+        canPublish={canManage}
+        canPause={canPrompt}
         onConfigure={actions.configureRepository}
         onConfigureModel={actions.configureModel}
         onRenameRoom={actions.renameRoom}
@@ -227,7 +192,7 @@ function RoomSession({
           <ImplementationBrief
             brief={state.brief}
             decisions={state.decisions}
-            canEdit={canApprove}
+            canEdit={canManage}
             selectedEventID={selectedID}
             onSelectEvent={(id) => {
               setSelectedID(id);
@@ -249,7 +214,7 @@ function RoomSession({
             events={state.events}
             selectedID={selectedID}
             pendingPermission={pendingPermission}
-            canApprove={canApprove}
+            canApprove={canManage}
             onReply={reply}
             onQuestionReply={actions.answerQuestion}
             onQuestionCancel={actions.dismissQuestion}
@@ -261,8 +226,13 @@ function RoomSession({
             before reloading.
           </p>
         ) : null}
+        {state.viewer?.notice ? (
+          <p className="room-notice" role="note">
+            {state.viewer.notice}
+          </p>
+        ) : null}
         <Composer
-          disabled={state.connection !== "connected" || transitioning}
+          disabled={state.connection !== "connected" || transitioning || !canPrompt}
           text={draft}
           onTextChange={changeDraft}
           onSend={actions.prompt}
@@ -273,7 +243,7 @@ function RoomSession({
         queue={state.queue}
         permissions={state.permissions}
         events={state.events}
-        canApprove={canApprove}
+        canApprove={canManage}
         onReply={reply}
         brief={state.brief}
         decisions={state.decisions}
@@ -285,9 +255,9 @@ function RoomSession({
         onReviewComment={actions.commentOnBrief}
         onResolveReview={actions.resolveBriefReview}
       />
-      {state.error || github.state.error ? (
+      {state.error || github.state.error || thread.error ? (
         <div role="alert" className="error-toast">
-          {state.error ?? github.state.error}
+          {state.error ?? github.state.error ?? thread.error}
         </div>
       ) : null}
       {handoff.error ? (
@@ -308,6 +278,27 @@ function RoomSession({
         {connectionAnnouncement[state.connection]}
       </div>
     </div>
+  );
+}
+
+const refusals = {
+  "sign-in-required": "Sign in to join this room",
+  forbidden: "This page cannot join the room",
+  "not-found": "This room does not exist",
+};
+
+function RoomRefusal({ rejection, onSignIn }: RoomRefusalProps) {
+  return (
+    <main className="handoff-error">
+      <strong>{refusals[rejection.reason]}</strong>
+      {rejection.message ? <p>{rejection.message}</p> : null}
+      {rejection.reason === "sign-in-required" ? (
+        <button type="button" onClick={onSignIn}>
+          Sign in with GitHub
+        </button>
+      ) : null}
+      <a href="/">Return to Relay</a>
+    </main>
   );
 }
 
