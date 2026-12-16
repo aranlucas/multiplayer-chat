@@ -1,4 +1,10 @@
-import { githubOAuthConfigured, type GitHubOAuthEnv } from "./github-auth";
+import { z } from "zod";
+import {
+  signInConfigured,
+  signInConfigurationError,
+  type SharedAuthEnv,
+  type SignedInViewer,
+} from "./shared-auth";
 import {
   DEMO_ROOM_ID,
   safeParticipantName,
@@ -7,10 +13,10 @@ import {
 } from "../shared/protocol";
 
 /**
- * The Worker sets this header from the encrypted GitHub session cookie before forwarding a
+ * The Worker sets this header from the verified Relay session before forwarding a
  * request to a room, after removing any copy the client sent. Rooms trust nothing else.
  */
-export const VIEWER_LOGIN_HEADER = "X-Relay-GitHub-Login";
+export const VIEWER_HEADER = "X-Relay-Viewer";
 
 export const DEMO_READ_ONLY_NOTICE =
   "This demo room is read-only. Start a thread to work with the agent.";
@@ -20,13 +26,13 @@ export const LIVE_PROMPT_DENIED = "Only room maintainers can prompt or steer the
 const LIVE_CONTRIBUTOR_NOTICE =
   "Only room maintainers can prompt the live agent or approve its requests.";
 
-export interface RoomAccessEnv extends GitHubOAuthEnv {
+export interface RoomAccessEnv extends SharedAuthEnv {
   OPENCODE_MODE: "simulation" | "live";
   RAILWAY_TOKEN?: string;
   RAILWAY_API_TOKEN?: string;
   RAILWAY_ENVIRONMENT_ID?: string;
-  /** Comma- or space-separated GitHub logins that maintain every room and may start live rooms. */
-  RELAY_MAINTAINERS?: string;
+  /** Comma- or space-separated Sidequest subjects that maintain every room and may start live rooms. */
+  RELAY_MAINTAINER_SUBS?: string;
   /** Local simulation only: "maintainer" gives signed-out guests maintainer controls. */
   RELAY_SIMULATION_GUEST_ROLE?: string;
 }
@@ -45,8 +51,6 @@ export type RoomCreation =
   | { allowed: true; creator?: string }
   | { allowed: false; status: 401 | 403 | 503; error: string };
 
-const GITHUB_LOGIN = /^[a-z\d](?:[a-z\d-]{0,37}[a-z\d])?$/i;
-
 const GUEST_ID = /^[\w-]{1,64}$/;
 
 export function railwaySandboxConfigured(
@@ -64,30 +68,16 @@ export function roomMode(env: RoomAccessEnv, roomID: string): RoomMode {
   return { restricted: restrictedRuntime(env), demo: roomID === DEMO_ROOM_ID };
 }
 
-export function maintainerLogins(env: Pick<RoomAccessEnv, "RELAY_MAINTAINERS">): Set<string> {
-  return new Set(
-    (env.RELAY_MAINTAINERS ?? "")
-      .split(/[\s,]+/)
-      .map((login) => login.toLowerCase())
-      .filter(Boolean),
-  );
+export function maintainerSubs(env: Pick<RoomAccessEnv, "RELAY_MAINTAINER_SUBS">): Set<string> {
+  return new Set((env.RELAY_MAINTAINER_SUBS ?? "").split(/[\s,]+/).filter(Boolean));
 }
 
-/** Roles come from the server: the room's creator and allowlisted logins maintain it. */
-export function participantRole(
-  login: string | undefined,
-  creator: string | undefined,
-  env: RoomAccessEnv,
-): ParticipantRole {
-  if (!login) {
-    return !restrictedRuntime(env) && env.RELAY_SIMULATION_GUEST_ROLE === "maintainer"
-      ? "maintainer"
-      : "contributor";
+export function participantRole(sub: string | undefined, env: RoomAccessEnv): ParticipantRole {
+  if (sub) {
+    return maintainerSubs(env).has(sub) ? "maintainer" : "contributor";
   }
 
-  const normalized = login.toLowerCase();
-
-  return normalized === creator?.toLowerCase() || maintainerLogins(env).has(normalized)
+  return !restrictedRuntime(env) && env.RELAY_SIMULATION_GUEST_ROLE === "maintainer"
     ? "maintainer"
     : "contributor";
 }
@@ -109,32 +99,40 @@ export function roomCapabilities(
     : { canPrompt: true, canManage: false };
 }
 
-export function roomCreation(env: RoomAccessEnv, login: string | undefined): RoomCreation {
+export function roomCreation(env: RoomAccessEnv, sub: string | undefined): RoomCreation {
   const restricted = restrictedRuntime(env);
 
-  if (!githubOAuthConfigured(env)) {
+  if (!signInConfigured(env)) {
     return restricted
       ? {
           allowed: false,
           status: 503,
-          error: "Configure GitHub sign-in before starting rooms that use the agent sandbox",
+          error: signInConfigurationError(env) ?? "Sign-in unavailable",
         }
       : { allowed: true };
   }
 
-  if (!login) {
-    return { allowed: false, status: 401, error: "Sign in with GitHub to start a thread" };
-  }
-
-  if (restricted && !maintainerLogins(env).has(login.toLowerCase())) {
+  if (restricted && !maintainerSubs(env).size) {
     return {
       allowed: false,
-      status: 403,
-      error: `@${login} cannot start live rooms. Ask a Relay maintainer to add you to RELAY_MAINTAINERS.`,
+      status: 503,
+      error: "Set RELAY_MAINTAINER_SUBS before starting live rooms",
     };
   }
 
-  return { allowed: true, creator: login };
+  if (!sub) {
+    return { allowed: false, status: 401, error: "Sign in with Sidequest to start a thread" };
+  }
+
+  if (restricted && !maintainerSubs(env).has(sub)) {
+    return {
+      allowed: false,
+      status: 403,
+      error: `You cannot start live rooms. Ask a Relay maintainer to add you to RELAY_MAINTAINER_SUBS.`,
+    };
+  }
+
+  return { allowed: true, creator: sub };
 }
 
 export interface ViewerIdentity {
@@ -142,14 +140,14 @@ export interface ViewerIdentity {
   name: string;
 }
 
-/** A signed-in connection is its GitHub login; anyone else is a namespaced guest. */
+/** A signed-in connection is its verified subject; anyone else is a namespaced guest. */
 export function viewerIdentity(
-  login: string | undefined,
+  viewer: SignedInViewer | undefined,
   guestID: string | null,
   guestName: string | null,
 ): ViewerIdentity {
-  if (login) {
-    return { id: `github:${login.toLowerCase()}`, name: login };
+  if (viewer) {
+    return { id: `sidequest:${viewer.sub}`, name: viewer.name };
   }
 
   const id = guestID && GUEST_ID.test(guestID) ? guestID : crypto.randomUUID();
@@ -157,21 +155,38 @@ export function viewerIdentity(
   return { id: `guest:${id}`, name: safeParticipantName(guestName) };
 }
 
-export function forwardWithViewer(request: Request, url: URL, login: string | undefined): Request {
-  const forwarded = new Request(url, request);
-  forwarded.headers.delete(VIEWER_LOGIN_HEADER);
+const viewerSchema = z.object({
+  sub: z.string().min(1),
+  name: z.string(),
+  sessionId: z.string().min(1),
+});
 
-  if (login) {
-    forwarded.headers.set(VIEWER_LOGIN_HEADER, login);
+export function forwardWithViewer(request: Request, url: URL, viewer: SignedInViewer | undefined) {
+  const forwarded = new Request(url, request);
+
+  for (const header of [VIEWER_HEADER, "X-Relay-GitHub-Login", "Cookie", "Authorization"]) {
+    forwarded.headers.delete(header);
+  }
+
+  if (viewer) {
+    forwarded.headers.set(VIEWER_HEADER, encodeURIComponent(JSON.stringify(viewer)));
   }
 
   return forwarded;
 }
 
-export function viewerLogin(request: Request): string | undefined {
-  const login = request.headers.get(VIEWER_LOGIN_HEADER);
+export function requestViewer(request: Request) {
+  const header = request.headers.get(VIEWER_HEADER);
 
-  return login && GITHUB_LOGIN.test(login) ? login : undefined;
+  if (!header) {
+    return;
+  }
+
+  try {
+    return viewerSchema.parse(JSON.parse(decodeURIComponent(header)));
+  } catch {
+    // Invalid internal identity is treated as signed out.
+  }
 }
 
 /**

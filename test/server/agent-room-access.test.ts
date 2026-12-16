@@ -4,11 +4,7 @@ import type { EmbeddedOpenCodeRunner } from "@/server/embedded-opencode";
 import { sealGitHubCredential } from "@/server/github-auth";
 import { GitHubPullRequestClient } from "@/server/github-pull-request";
 import type { RoomEnv } from "@/server/opencode";
-import {
-  DEMO_READ_ONLY_NOTICE,
-  LIVE_PROMPT_DENIED,
-  VIEWER_LOGIN_HEADER,
-} from "@/server/room-access";
+import { DEMO_READ_ONLY_NOTICE, LIVE_PROMPT_DENIED, VIEWER_HEADER } from "@/server/room-access";
 import { RepositoryWorkspace } from "@/server/workspace";
 import {
   DEMO_ROOM_ID,
@@ -45,7 +41,7 @@ const liveEnv: RoomEnv = {
   RAILWAY_ENVIRONMENT_ID: "mock-only",
   RAILWAY_TOKEN: "mock-only",
   GITHUB_SESSION_SECRET: "local-test-key",
-  RELAY_MAINTAINERS: "Relay-Admin",
+  RELAY_MAINTAINER_SUBS: "maya,relay-admin",
 };
 
 const workspace = {
@@ -55,10 +51,10 @@ const workspace = {
   directory: "/workspace/repository",
 };
 
-const maintainer: Actor = { id: "github:maya", name: "maya", role: "maintainer", color: "blue" };
+const maintainer: Actor = { id: "sidequest:maya", name: "maya", role: "maintainer", color: "blue" };
 
 const contributor: Actor = {
-  id: "github:octocat",
+  id: "sidequest:octocat",
   name: "octocat",
   role: "contributor",
   color: "green",
@@ -97,7 +93,7 @@ function openRoom(roomID = "room-1") {
 
 async function liveRoom() {
   const fixture = openRoom();
-  await fixture.room.create({ roomID: "room-1", creator: "maya" });
+  await fixture.room.create({ roomID: "room-1", creator: "octocat" });
   await Promise.all(fixture.pending);
 
   return fixture;
@@ -108,7 +104,7 @@ function visit(room: TestRoom, headers: Record<string, string> = {}, query = "")
 }
 
 function signedIn(login: string) {
-  return { [VIEWER_LOGIN_HEADER]: login };
+  return { [VIEWER_HEADER]: JSON.stringify({ name: login, sub: login, sessionId: "test" }) };
 }
 
 async function viewerOf(response: Response) {
@@ -122,7 +118,10 @@ async function viewerOf(response: Response) {
 function connected(actor: Actor, admitted = true) {
   const messages: ServerMessage[] = [];
   const close = vi.fn<RoomSocket["close"]>();
-  const attachment = admitted ? { participant: actor, admitted } : { participant: actor };
+
+  const attachment = admitted
+    ? { participant: actor, admitted: "sidequest" }
+    : { participant: actor };
 
   const socket: RoomSocket = {
     close,
@@ -150,10 +149,12 @@ describe("live room admission", () => {
     const response = await visit(room, {}, "?participant=maya&name=Maya&role=maintainer");
 
     expect(response.status).toBe(401);
-    expect(await response.json()).toEqual({ error: "Sign in with GitHub to join this live room" });
+    expect(await response.json()).toEqual({
+      error: "Sign in with Sidequest to join this live room",
+    });
   });
 
-  it("assigns roles from the signed-in login and ignores the role a client asks for", async () => {
+  it("ignores legacy creator logins and client roles, granting access only to exact subjects", async () => {
     const { room } = await liveRoom();
 
     await expect(
@@ -161,13 +162,17 @@ describe("live room admission", () => {
         await visit(room, signedIn("octocat"), "?participant=maya&name=Maya&role=maintainer"),
       ),
     ).resolves.toMatchObject({
-      participant: { id: "github:octocat", name: "octocat", role: "contributor" },
+      participant: { id: "sidequest:octocat", name: "octocat", role: "contributor" },
       canPrompt: false,
       canManage: false,
       notice: "Only room maintainers can prompt the live agent or approve its requests.",
     });
 
-    for (const login of ["Maya", "relay-admin"]) {
+    await expect(viewerOf(await visit(room, signedIn("Maya")))).resolves.toMatchObject({
+      canManage: false,
+    });
+
+    for (const login of ["maya", "relay-admin"]) {
       // oxlint-disable-next-line eslint/no-await-in-loop -- Each login is a separate admission.
       await expect(viewerOf(await visit(room, signedIn(login)))).resolves.toMatchObject({
         participant: { role: "maintainer" },
@@ -311,13 +316,14 @@ describe("room creation", () => {
       notice: DEMO_READ_ONLY_NOTICE,
     });
 
-    const admin = connected({ ...maintainer, id: "github:relay-admin", name: "relay-admin" });
+    const admin = connected({ ...maintainer, id: "sidequest:relay-admin", name: "relay-admin" });
     await send(room, admin.socket, { type: "prompt", text: "edit", delivery: "steer" });
     expect(errors(admin.messages)).toEqual([DEMO_READ_ONLY_NOTICE]);
     expect(runner.turn).not.toHaveBeenCalled();
     await expect(
       room.createPullRequest({
         accessToken: "synthetic",
+        sub: "relay-admin",
         login: "relay-admin",
         workspaceRevision: 0,
       }),
@@ -346,15 +352,30 @@ describe("publication", () => {
     vi.stubGlobal("fetch", github.fetcher);
 
     await expect(
-      room.createPullRequest({ accessToken: "synthetic", login: "octocat", workspaceRevision: 2 }),
+      room.createPullRequest({
+        accessToken: "synthetic",
+        sub: "octocat",
+        login: "octocat",
+        workspaceRevision: 2,
+      }),
     ).rejects.toThrow("Only room maintainers can publish its changes");
     await expect(
-      room.createPullRequest({ accessToken: "synthetic", login: "maya", workspaceRevision: 1 }),
+      room.createPullRequest({
+        accessToken: "synthetic",
+        sub: "maya",
+        login: "maya",
+        workspaceRevision: 1,
+      }),
     ).rejects.toThrow("The workspace changed after you chose to publish");
     expect(github.requests).toEqual([]);
 
     await expect(
-      room.createPullRequest({ accessToken: "synthetic", login: "maya", workspaceRevision: 2 }),
+      room.createPullRequest({
+        accessToken: "synthetic",
+        sub: "maya",
+        login: "maya",
+        workspaceRevision: 2,
+      }),
     ).resolves.toMatchObject({ number: 43 });
     expect(room.info().publishedWorkspaceRevision).toBe(2);
   });

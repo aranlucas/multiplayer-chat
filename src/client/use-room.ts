@@ -83,7 +83,7 @@ export function getIdentity(roomID: string): RoomIdentity {
     textOrFallback(remembered?.name, "You"),
   );
 
-  // Only a display hint: the server assigns the role from the GitHub session.
+  // Only a display hint: the server assigns the role from the Relay session.
   const requestedRole = remembered?.role ?? "contributor";
 
   const storageKey = `relay:${roomID}:${requestedName}:participant`;

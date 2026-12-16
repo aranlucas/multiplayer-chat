@@ -1,4 +1,4 @@
-import { cloudflareTest } from "@cloudflare/vitest-plugin";
+import { cloudflareTest, readD1Migrations } from "@cloudflare/vitest-plugin";
 import type { Plugin } from "vite";
 import { defineConfig } from "vitest/config";
 
@@ -55,18 +55,24 @@ export default defineConfig({
         extends: true,
         plugins: [
           openCodeTestSourceMaps(),
-          cloudflareTest({
+          cloudflareTest(async () => ({
             config: "test/server/fixtures/room-cloudflare.config.ts",
             remoteBindings: false,
             miniflare: {
               durableObjects: { AGENT_ROOMS: { className: "AgentRoom", useSQLite: true } },
+              // Test-only binding: the setup file applies Relay's D1 migrations to AUTH_DB.
+              bindings: { TEST_AUTH_MIGRATIONS: await readD1Migrations("migrations") },
             },
-          }),
+          })),
         ],
         test: {
           name: "room-workerd",
           globalSetup: ["./test/server/preview-setup.ts"],
-          include: ["test/server/agent-room-workerd.test.ts"],
+          setupFiles: ["./test/server/apply-auth-migrations.ts"],
+          include: [
+            "test/server/agent-room-workerd.test.ts",
+            "test/server/shared-auth-workerd.test.ts",
+          ],
         },
       },
     ],

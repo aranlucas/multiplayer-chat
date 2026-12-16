@@ -3,10 +3,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
 import app from "@/http-app";
-import { sealGitHubCredential } from "@/server/github-auth";
+import * as auth from "@/server/shared-auth";
 import type { RoomEnv } from "@/server/opencode";
 
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -146,10 +147,11 @@ interface RoomBindings extends RoomEnv {
 }
 
 const oauth = {
-  GITHUB_OAUTH_CLIENT_ID: "client",
-  GITHUB_OAUTH_CLIENT_SECRET: "secret",
-  GITHUB_SESSION_SECRET: "session-secret",
-  RELAY_MAINTAINERS: "aranlucas, relay-admin",
+  AUTH_CLIENT_ID: "client",
+  AUTH_CLIENT_SECRET: "secret",
+  BETTER_AUTH_SECRET: "synthetic",
+  BETTER_AUTH_URL: "https://relay.test",
+  RELAY_MAINTAINER_SUBS: "aranlucas, Relay-Admin",
 };
 
 function roomNamespace(overrides: Partial<RoomEnv>) {
@@ -160,12 +162,14 @@ function roomNamespace(overrides: Partial<RoomEnv>) {
   return { create, getByName, bindings };
 }
 
-async function startThread(bindings: RoomBindings, login?: string, origin = "https://relay.test") {
+function startThread(bindings: RoomBindings, login?: string, origin = "https://relay.test") {
   const headers = new Headers({ Origin: origin });
 
-  if (login) {
-    const session = await sealGitHubCredential({ accessToken: "synthetic", login }, oauth);
-    headers.set("Cookie", `relay_github_session=${session}`);
+  if (bindings.AUTH_CLIENT_ID) {
+    vi.spyOn(auth, "signInConfigured").mockReturnValue(true);
+    vi.spyOn(auth, "readSignedInViewer").mockResolvedValue(
+      login ? { sub: login, name: "display", sessionId: "test" } : undefined,
+    );
   }
 
   return app.request("https://relay.test/api/rooms", { method: "POST", headers }, bindings);
@@ -186,7 +190,7 @@ describe("POST /api/rooms", () => {
   it.each([
     ["a page on another origin", "aranlucas", "https://other.workers.dev", 403],
     ["a signed-out visitor", undefined, "https://relay.test", 401],
-    ["a signed-in login outside RELAY_MAINTAINERS", "octocat", "https://relay.test", 403],
+    ["a signed-in login outside RELAY_MAINTAINER_SUBS", "octocat", "https://relay.test", 403],
   ])("refuses %s", async (_label, login, origin, status) => {
     const { create, bindings } = roomNamespace(oauth);
     const response = await startThread(bindings, login, origin);
@@ -195,11 +199,22 @@ describe("POST /api/rooms", () => {
     expect(create).not.toHaveBeenCalled();
   });
 
+  it("fails closed without shared auth or an allowlist", async () => {
+    expect((await startThread(roomNamespace({}).bindings)).status).toBe(503);
+    expect(
+      (
+        await startThread(
+          roomNamespace({ ...oauth, RELAY_MAINTAINER_SUBS: "" }).bindings,
+          "Relay-Admin",
+        )
+      ).status,
+    ).toBe(503);
+  });
   it("asks signed-out visitors to sign in", async () => {
     const response = await startThread(roomNamespace(oauth).bindings);
 
     expect(await response.json()).toEqual({
-      error: "Sign in with GitHub to start a thread",
+      error: "Sign in with Sidequest to start a thread",
       signInRequired: true,
     });
   });
@@ -209,6 +224,25 @@ describe("POST /api/rooms", () => {
 
     expect((await startThread(bindings, "octocat")).status).toBe(403);
     expect(create).not.toHaveBeenCalled();
+  });
+
+  it("rejects guest administration away from loopback or alongside legacy settings", async () => {
+    const local = {
+      OPENCODE_MODE: "simulation",
+      RAILWAY_TOKEN: undefined,
+      RELAY_SIMULATION_GUEST_ROLE: "maintainer",
+    } as const;
+
+    expect((await startThread(roomNamespace(local).bindings)).status).toBe(503);
+    const bindings = { ...roomNamespace(local).bindings, RELAY_MAINTAINERS: "legacy" };
+
+    const response = await app.request(
+      "http://localhost/api/rooms",
+      { method: "POST", headers: { Origin: "http://localhost" } },
+      bindings,
+    );
+
+    expect(response.status).toBe(503);
   });
 
   it("lets anyone start a local simulation room without GitHub or a sandbox", async () => {

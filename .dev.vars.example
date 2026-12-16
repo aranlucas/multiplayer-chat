@@ -21,11 +21,16 @@ RAILWAY_ENVIRONMENT_ID=
 RAILWAY_SANDBOX_REGION=us-west2
 RAILWAY_SANDBOX_IDLE_TIMEOUT_MINUTES=120
 
-# Room access. With live mode or Railway configured, joining a room and steering the
-# agent need GitHub sign-in (GITHUB_OAUTH_CLIENT_ID, GITHUB_OAUTH_CLIENT_SECRET and
-# GITHUB_SESSION_SECRET). A room's creator and these logins maintain it; only these
-# logins can start rooms. Comma-separated.
-# RELAY_MAINTAINERS=your-github-login
+# For live rooms, remove RELAY_SIMULATION_GUEST_ROLE and configure local D1 (README).
+# BETTER_AUTH_URL=https://relay-multiplayer-agent.localhost
+# AUTH_CLIENT_ID=
+# AUTH_CLIENT_SECRET=
+# BETTER_AUTH_SECRET=
+# RELAY_MAINTAINER_SUBS=
+# Optional GitHub publishing connection only:
+# GITHUB_OAUTH_CLIENT_ID=
+# GITHUB_OAUTH_CLIENT_SECRET=
+# GITHUB_SESSION_SECRET=
 # Simulation without Railway only: give signed-out guests maintainer controls.
 RELAY_SIMULATION_GUEST_ROLE=maintainer
 

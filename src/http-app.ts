@@ -1,3 +1,13 @@
+import {
+  beginSignIn,
+  handleAuthRequest,
+  readSignedInViewer,
+  sharedAuth,
+  signInConfigured,
+  signInConfigurationError,
+  SHARED_AUTH_CALLBACK_PATH,
+} from "./server/shared-auth";
+import { safeReturnTo } from "./server/return-to";
 import { z } from "zod";
 import { handoffClientStateSchema } from "./shared/handoff";
 import { verifyPreview } from "./server/preview-readiness";
@@ -13,6 +23,7 @@ import {
 } from "./server/github-auth";
 import {
   forwardWithViewer,
+  maintainerSubs,
   railwaySandboxConfigured,
   rejectedSocket,
   roomCreation,
@@ -31,7 +42,7 @@ const pullRequestInputSchema = z.object({
   workspaceRevision: z.number().int().nonnegative(),
 });
 
-// Roles are never accepted from the client; the room derives them from the GitHub session.
+// Roles are never accepted from the client; the room derives them from the Relay session.
 const handoffInputSchema = z.object({
   participant: z.object({ id: z.string(), name: z.string() }).optional(),
   currentOrigin: z.string().optional(),
@@ -66,6 +77,25 @@ const deploymentInputSchema = z.object({
 
 const app = new Hono<AppBindings>();
 
+// Guest administration is only for an isolated local simulation.
+app.use("*", async (c, next) => {
+  if (
+    c.env.RELAY_SIMULATION_GUEST_ROLE === "maintainer" &&
+    c.env.OPENCODE_MODE === "simulation" &&
+    !railwaySandboxConfigured(c.env) &&
+    (!localHostname(new URL(c.req.url).hostname) ||
+      "RELAY_MAINTAINERS" in c.env ||
+      c.env.AUTH_CLIENT_ID)
+  ) {
+    return c.json(
+      { error: "Guest administration requires loopback simulation without sign-in settings" },
+      503,
+    );
+  }
+
+  await next();
+});
+
 app.get("/api/health", (context) => {
   return context.json({
     ok: true,
@@ -78,9 +108,58 @@ app.get("/api/health", (context) => {
   });
 });
 
+app.get("/api/auth/start", async (c) => {
+  if (!signInConfigured(c.env)) {
+    return c.json({ error: signInConfigurationError(c.env) }, 503);
+  }
+
+  try {
+    return await beginSignIn(c.req.raw, c.env, safeReturnTo(c.req.query("return")));
+  } catch {
+    return c.json({ error: "Sidequest sign-in unavailable" }, 503);
+  }
+});
+
+app.on("GET", [SHARED_AUTH_CALLBACK_PATH, "/api/auth/error"], async (c) => {
+  if (!signInConfigured(c.env)) {
+    return c.json({ error: signInConfigurationError(c.env) }, 503);
+  }
+
+  try {
+    return await handleAuthRequest(c.req.raw, c.env);
+  } catch {
+    return c.json({ error: "Sidequest callback unavailable" }, 503);
+  }
+});
+
+app.post("/api/auth/logout", async (c) => {
+  if (!sameHost(c.req.header("Origin") ?? "", c.req.url)) {
+    return c.json({ error: FOREIGN_ORIGIN }, 403);
+  }
+
+  if (!signInConfigured(c.env)) {
+    return c.json({ error: signInConfigurationError(c.env) }, 503);
+  }
+
+  const response = await sharedAuth(c.env).api.signOut({
+    headers: c.req.raw.headers,
+    asResponse: true,
+  });
+
+  response.headers.append("Set-Cookie", clearGitHubSessionCookie());
+
+  return response;
+});
+
 app.get("/api/auth/github/start", async (context) => {
   try {
-    return await beginGitHubAuthorization(context.req.raw, context.env);
+    const viewer = await readSignedInViewer(context.req.raw, context.env);
+
+    if (!viewer || !maintainerSubs(context.env).has(viewer.sub)) {
+      return context.json({ error: "Maintainer sign-in required" }, 403);
+    }
+
+    return await beginGitHubAuthorization(context.req.raw, context.env, viewer.sub);
   } catch (error) {
     return context.json({ error: errorMessage(error) }, 503);
   }
@@ -88,14 +167,25 @@ app.get("/api/auth/github/start", async (context) => {
 
 app.get("/api/auth/github/callback", async (context) => {
   try {
-    return await completeGitHubAuthorization(context.req.raw, context.env);
+    const viewer = await readSignedInViewer(context.req.raw, context.env);
+
+    if (!viewer || !maintainerSubs(context.env).has(viewer.sub)) {
+      return context.json({ error: "Maintainer sign-in required" }, 403);
+    }
+
+    return await completeGitHubAuthorization(context.req.raw, context.env, viewer.sub);
   } catch (error) {
     return context.json({ error: errorMessage(error) }, 400);
   }
 });
 
 app.get("/api/auth/github/session", async (context) => {
-  const result = await readGitHubSession(context.req.raw, context.env);
+  const viewer = await readSignedInViewer(context.req.raw, context.env);
+
+  const result =
+    viewer && maintainerSubs(context.env).has(viewer.sub)
+      ? await readGitHubSession(context.req.raw, context.env, viewer.sub)
+      : {};
 
   if (result.setCookie) {
     context.header("Set-Cookie", result.setCookie);
@@ -122,13 +212,8 @@ app.post("/api/rooms", async (context) => {
     return context.json({ error: "Starting a thread requires a same-origin request" }, 403);
   }
 
-  const auth = await readGitHubSession(context.req.raw, context.env);
-
-  if (auth.setCookie) {
-    context.header("Set-Cookie", auth.setCookie);
-  }
-
-  const creation = roomCreation(context.env, auth.session?.login);
+  const viewer = await readSignedInViewer(context.req.raw, context.env);
+  const creation = roomCreation(context.env, viewer?.sub);
 
   if (!creation.allowed) {
     return context.json(
@@ -148,7 +233,17 @@ app.post("/api/rooms/:room/pull-requests", async (context) => {
     return context.json({ error: "Pull request creation requires a same-origin request" }, 403);
   }
 
-  const auth = await readGitHubSession(context.req.raw, context.env);
+  const viewer = await readSignedInViewer(context.req.raw, context.env);
+
+  if (!viewer) {
+    return context.json({ error: "Sign in with Sidequest" }, 401);
+  }
+
+  if (!maintainerSubs(context.env).has(viewer.sub)) {
+    return context.json({ error: "Maintainer required" }, 403);
+  }
+
+  const auth = await readGitHubSession(context.req.raw, context.env, viewer.sub);
 
   if (!auth.session) {
     return context.json({ error: "Connect GitHub before creating a pull request" }, 401);
@@ -176,6 +271,7 @@ app.post("/api/rooms/:room/pull-requests", async (context) => {
     }
 
     const pullRequest = await stub.createPullRequest({
+      sub: viewer.sub,
       accessToken: auth.session.accessToken,
       login: auth.session.login,
       workspaceRevision: input.data.workspaceRevision,
@@ -213,14 +309,14 @@ app.post("/api/rooms/:room/handoffs", async (context) => {
       return handoffCors(context.req.raw, context.json({ error: "Room not found" }, 404));
     }
 
-    const auth = await readGitHubSession(context.req.raw, context.env);
+    const viewer = await readSignedInViewer(context.req.raw, context.env);
 
     const handoff = await stub.createHandoff({
       participant: {
         id: input.participant.id,
         name: safeParticipantName(input.participant.name),
       },
-      login: auth.session?.login,
+      sub: viewer?.sub,
       clientState: input.clientState,
       currentOrigin:
         input.currentOrigin ?? context.req.header("Origin") ?? new URL(context.req.url).origin,
@@ -401,18 +497,9 @@ app.all("/api/rooms/:room/*", async (context) => {
       : context.json({ error: "Room not found" }, 404);
   }
 
-  // The room trusts only the login the Worker read from the encrypted session cookie.
-  const auth = await readGitHubSession(context.req.raw, context.env);
-  const response = await stub.fetch(forwardWithViewer(context.req.raw, url, auth.session?.login));
+  const viewer = await readSignedInViewer(context.req.raw, context.env);
 
-  if (!auth.setCookie || response.webSocket) {
-    return response;
-  }
-
-  const headers = new Headers(response.headers);
-  headers.append("Set-Cookie", auth.setCookie);
-
-  return new Response(response.body, { status: response.status, headers });
+  return stub.fetch(forwardWithViewer(context.req.raw, url, viewer));
 });
 
 app.all("*", (context) => context.env.ASSETS.fetch(context.req.raw));

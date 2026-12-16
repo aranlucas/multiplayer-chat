@@ -56,22 +56,34 @@ const oauthEnv = {
 
 it("ignores malformed unrelated cookies while reading valid and absent sessions", async () => {
   const credential = { accessToken: "synthetic-token", login: "synthetic-user" };
-  const session = await sealGitHubCredential(credential, oauthEnv);
+  const bound = { ...credential, sub: "subject" };
+  const session = await sealGitHubCredential(bound, oauthEnv);
 
   const result = await readGitHubSession(
     new Request("https://relay.example/api/auth/github/session", {
       headers: { Cookie: `other=%; relay_github_session=${session}` },
     }),
     oauthEnv,
+    "subject",
   );
 
-  expect(result.session).toEqual(credential);
+  expect(result.session).toEqual(bound);
+  expect(
+    await readGitHubSession(
+      new Request("https://relay.example", {
+        headers: { Cookie: `relay_github_session=${session}` },
+      }),
+      oauthEnv,
+      "another",
+    ),
+  ).toEqual({});
   expect(
     await readGitHubSession(
       new Request("https://relay.example/api/auth/github/session", {
         headers: { Cookie: "other=%" },
       }),
       oauthEnv,
+      "subject",
     ),
   ).toEqual({});
 });
@@ -88,6 +100,7 @@ it.each([
       `https://relay.example/api/auth/github/start?return=${encodeURIComponent(returnTo)}`,
     ),
     oauthEnv,
+    "subject",
   );
 
   const location = new URL(start.headers.get("Location") ?? "");
@@ -106,6 +119,7 @@ it.each([
         },
       ),
       oauthEnv,
+      "subject",
     );
 
     expect(new URL(callback.headers.get("Location") ?? "").origin).toBe("https://relay.example");
@@ -120,10 +134,20 @@ it("preserves a valid room return path after OAuth", async () => {
       "https://relay.example/api/auth/github/start?return=%2Fr%2Froom%3Fname%3DAlice%23selection",
     ),
     oauthEnv,
+    "subject",
   );
 
   const state = new URL(start.headers.get("Location") ?? "").searchParams.get("state") ?? "";
   const cookie = start.headers.get("Set-Cookie")?.split(";")[0] ?? "";
+  await expect(
+    completeGitHubAuthorization(
+      new Request(`https://relay.example/api/auth/github/callback?code=code&state=${state}`, {
+        headers: { Cookie: cookie },
+      }),
+      oauthEnv,
+      "different-subject",
+    ),
+  ).rejects.toThrow("state did not match");
   const fetcher = vi.spyOn(globalThis, "fetch");
   fetcher.mockResolvedValueOnce(Response.json({ access_token: "synthetic-token" }));
   fetcher.mockResolvedValueOnce(Response.json({ login: "synthetic-user" }));
@@ -134,6 +158,7 @@ it("preserves a valid room return path after OAuth", async () => {
         headers: { Cookie: cookie },
       }),
       oauthEnv,
+      "subject",
     );
 
     expect(callback.headers.get("Location")).toBe(

@@ -138,7 +138,7 @@ describe("starting a thread", () => {
     expect(navigate).toHaveBeenCalledExactlyOnceWith("/r/session-1?name=Alice");
   });
 
-  it("sends a signed-out visitor through GitHub sign-in and back", async () => {
+  it("sends a signed-out visitor through Sidequest sign-in and back", async () => {
     window.history.replaceState(null, "", "/r/reconnect-loop");
     vi.stubGlobal(
       "fetch",
@@ -149,7 +149,7 @@ describe("starting a thread", () => {
     await createThread(window.location.origin, navigate);
 
     expect(navigate).toHaveBeenCalledExactlyOnceWith(
-      "/api/auth/github/start?return=%2Fr%2Freconnect-loop",
+      "/api/auth/start?return=%2Fr%2Freconnect-loop",
     );
   });
 

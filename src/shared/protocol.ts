@@ -163,7 +163,7 @@ export interface RoomDecision {
   createdAt: number;
 }
 
-/** What the server lets this connection do; roles come from the GitHub session, never from the client. */
+/** What the server lets this connection do; roles come from the Relay session, never from the client. */
 export interface RoomViewer {
   participant: Pick<Participant, "id" | "name" | "role" | "color">;
   canPrompt: boolean;

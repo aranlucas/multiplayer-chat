@@ -4,6 +4,7 @@
   "main": "src/worker.ts",
   "compatibility_date": "2026-08-25",
   "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "d1_databases": [{ "binding": "AUTH_DB", "database_name": "relay-auth" }],
   "durable_objects": {
     "bindings": [
       {
@@ -47,6 +48,6 @@
     "RAILWAY_SANDBOX_REGION": "us-west2",
     "RAILWAY_SANDBOX_IDLE_TIMEOUT_MINUTES": "120",
     "GITHUB_OAUTH_CLIENT_ID": "Ov23li43DfrritRncWry",
-    "RELAY_MAINTAINERS": "aranlucas",
+    "BETTER_AUTH_URL": "https://relay-multiplayer-agent.aranlucas.workers.dev",
   },
 }

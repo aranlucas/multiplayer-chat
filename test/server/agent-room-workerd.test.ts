@@ -2,11 +2,8 @@ import { env, exports } from "cloudflare:workers";
 import { evictDurableObject } from "cloudflare:test";
 import { afterAll, describe, expect, inject, it } from "vitest";
 import { z } from "zod";
-import { sealGitHubCredential } from "@/server/github-auth";
+import { sessionCookie } from "./fixtures/sign-in";
 import { parseServerMessage, type ClientMessage, type ServerMessage } from "@/shared/protocol";
-
-// Matches GITHUB_SESSION_SECRET in fixtures/room-cloudflare.config.ts.
-const sessionKey = { GITHUB_SESSION_SECRET: "synthetic-session-secret" };
 
 describe("room Durable Object runtime", () => {
   const sockets: WebSocket[] = [];
@@ -45,12 +42,60 @@ describe("room Durable Object runtime", () => {
     };
   }
 
+  it.each(["logged-out", "expired"])(
+    "rejects the next socket action for a maintainer whose session is %s",
+    async (state) => {
+      const roomID = await createRoom("owner");
+      const Cookie = await sessionCookie("owner");
+      const owner = await participant(roomID, "owner", { Cookie });
+
+      if (state === "expired") {
+        await env.AUTH_DB.prepare("UPDATE session SET expiresAt=?")
+          .bind(new Date(0).toISOString())
+          .run();
+      } else {
+        await logout(Cookie);
+      }
+
+      const closed = new Promise<number>((resolve) => {
+        owner.socket.addEventListener("close", (event) => resolve(event.code));
+      });
+
+      owner.send({ type: "room.rename", title: "Must not change" });
+      expect(await closed).toBe(4000);
+    },
+  );
+
+  it("stops broadcasts to signed-out listeners", async () => {
+    const roomID = await createRoom("first");
+    const owner = await participant(roomID, "first", { Cookie: await sessionCookie("first") });
+    const Cookie = await sessionCookie("second");
+    const listener = await participant(roomID, "second", { Cookie });
+
+    await logout(Cookie);
+
+    const closed = new Promise<number>((resolve) => {
+      listener.socket.addEventListener("close", (event) => resolve(event.code));
+    });
+
+    owner.send({ type: "room.rename", title: "Private update" });
+    expect(await closed).toBe(4000);
+    expect(
+      listener.messages.some(
+        (message) => message.type === "room" && message.room.title === "Private update",
+      ),
+    ).toBe(false);
+  });
+
   it("shares changes with two participants, reconnects persisted events, and redeems a one-time unsent-draft handoff", async () => {
     const roomID = await createRoom("first");
     const first = await participant(roomID, "first", { Cookie: await sessionCookie("first") });
     const second = await participant(roomID, "second", { Cookie: await sessionCookie("second") });
-    expect(first.viewer?.participant).toMatchObject({ id: "github:first", role: "maintainer" });
-    expect(second.viewer?.participant).toMatchObject({ id: "github:second", role: "contributor" });
+    expect(first.viewer?.participant).toMatchObject({ id: "sidequest:first", role: "maintainer" });
+    expect(second.viewer?.participant).toMatchObject({
+      id: "sidequest:second",
+      role: "contributor",
+    });
     first.send({ type: "room.rename", title: "Synthetic collaborative room" });
     await waitFor(() =>
       second.messages.some(
@@ -81,8 +126,8 @@ describe("room Durable Object runtime", () => {
       branch: "main",
     });
     expect(snapshot?.participants.map((person) => person.id).toSorted()).toEqual([
-      "github:first",
-      "github:second",
+      "sidequest:first",
+      "sidequest:second",
     ]);
     expect(snapshot?.decisions).toContainEqual(
       expect.objectContaining({ text: "Keep this synthetic decision" }),
@@ -166,7 +211,11 @@ describe("room Durable Object runtime", () => {
     const roomID = await createRoom("owner");
 
     // A guest cannot claim a role or forge the login header the Worker sets from the session.
-    const guest = await participant(roomID, "mallory", { "X-Relay-GitHub-Login": "owner" });
+    const guest = await participant(roomID, "mallory", {
+      "X-Relay-GitHub-Login": "owner",
+      "X-Relay-Viewer": JSON.stringify({ sub: "owner", name: "owner", sessionId: "fake" }),
+    });
+
     expect(guest.viewer).toMatchObject({
       participant: { id: "guest:mallory", role: "contributor" },
       canManage: false,
@@ -224,12 +273,6 @@ async function refusal(roomID: string, headers: Record<string, string> = {}) {
   return closed;
 }
 
-async function sessionCookie(login: string) {
-  const session = await sealGitHubCredential({ accessToken: "synthetic", login }, sessionKey);
-
-  return `relay_github_session=${session}`;
-}
-
 // Every connection claims maintainer; only the server's session check may grant it.
 function connect(roomID: string, id: string, headers: Record<string, string> = {}) {
   return exports.default.fetch(
@@ -251,4 +294,13 @@ async function waitFor(condition: () => boolean) {
       setTimeout(resolve, 10);
     });
   }
+}
+
+async function logout(Cookie: string) {
+  const response = await exports.default.fetch("http://localhost/api/auth/logout", {
+    method: "POST",
+    headers: { Cookie, Origin: "http://localhost" },
+  });
+
+  expect(response.status).toBe(200);
 }

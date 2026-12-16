@@ -22,7 +22,7 @@ import {
   roomMode,
   sameHost,
   viewerIdentity,
-  viewerLogin,
+  requestViewer,
   type RoomAdmission,
   type RoomMode,
 } from "./room-access";
@@ -87,6 +87,7 @@ import { sealGitHubCredential, unsealGitHubCredential } from "./github-auth";
 
 type CreatePullRequestInput = {
   accessToken: string;
+  sub: string;
   login: string;
   /** The workspace revision the maintainer reviewed and chose to publish. */
   workspaceRevision: number;
@@ -112,8 +113,8 @@ type CreateLocalPreviewInput = {
 
 type CreateHandoffInput = {
   participant: Pick<HandoffParticipant, "id" | "name">;
-  /** The GitHub login from the request's session, when the browser sent one. */
-  login?: string;
+  /** The Sidequest subject from the request's session, when the browser sent one. */
+  sub?: string;
   clientState?: HandoffClientState;
   currentOrigin: string;
   controlOrigin: string;
@@ -150,8 +151,6 @@ type RevisionSequenceRow = { sequence: number };
 
 type GitHubCredentialRow = { github_credential: string | null };
 
-type RoomCreatorRow = { created_by: string | null };
-
 type PreviewURLRow = { preview_url: string };
 
 type RoomRow = {
@@ -178,11 +177,16 @@ type RoomRow = {
 };
 
 // `admitted` marks sockets whose role the server assigned; older client-chosen roles are ignored.
-const socketAttachmentSchema = z.object({ participant: actorSchema, admitted: z.literal(true) });
+const socketAttachmentSchema = z.object({
+  participant: actorSchema,
+  admitted: z.literal("sidequest"),
+  sessionId: z.string().optional(),
+});
 
 interface SocketAttachment {
   participant: Pick<Participant, "id" | "name" | "role" | "color">;
-  admitted: true;
+  admitted: "sidequest";
+  sessionId?: string;
 }
 
 function admittedSocket(socket: Pick<RoomSocket, "deserializeAttachment">) {
@@ -424,7 +428,7 @@ export class AgentRoomCore {
       throw new Error(DEMO_READ_ONLY_NOTICE);
     }
 
-    if (participantRole(input.login, this.roomCreator(), this.env) !== "maintainer") {
+    if (!input.sub || participantRole(input.sub, this.env) !== "maintainer") {
       throw new Error("Only room maintainers can publish its changes");
     }
 
@@ -680,7 +684,7 @@ export class AgentRoomCore {
       JSON.stringify({
         participant: {
           ...input.participant,
-          role: participantRole(input.login, this.roomCreator(), this.env),
+          role: participantRole(input.sub, this.env),
         },
         clientState: validateHandoffClientState(input.clientState),
       }),
@@ -903,7 +907,11 @@ export class AgentRoomCore {
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair);
     this.ctx.acceptWebSocket(server);
-    server.serializeAttachment({ participant, admitted: true } satisfies SocketAttachment);
+    server.serializeAttachment({
+      participant,
+      admitted: "sidequest",
+      sessionId: requestViewer(request)?.sessionId,
+    } satisfies SocketAttachment);
     this.upsertParticipant(participant);
     server.send(JSON.stringify(this.snapshot(admission.viewer)));
     this.broadcastPresence();
@@ -911,7 +919,7 @@ export class AgentRoomCore {
     return new Response(null, { status: 101, webSocket: client });
   }
 
-  /** Decides who a connection is and what it may do, from the session login the Worker verified. */
+  /** Decides who a connection is and what it may do, from the session subject the Worker verified. */
   protected admit(request: Request): RoomAdmission {
     if (!this.roomExists()) {
       return { ok: false, status: 404, closeCode: 4404, error: "Room not found" };
@@ -926,24 +934,24 @@ export class AgentRoomCore {
     }
 
     const mode = this.mode();
-    const login = viewerLogin(request);
+    const viewer = requestViewer(request);
 
-    if (mode.restricted && !mode.demo && !login) {
+    if (mode.restricted && !mode.demo && !viewer) {
       return {
         ok: false,
         status: 401,
         closeCode: 4401,
-        error: "Sign in with GitHub to join this live room",
+        error: "Sign in with Sidequest to join this live room",
       };
     }
 
     const identity = viewerIdentity(
-      login,
+      viewer,
       url.searchParams.get("participant"),
       url.searchParams.get("name"),
     );
 
-    const role = participantRole(login, this.roomCreator(), this.env);
+    const role = participantRole(viewer?.sub, this.env);
 
     const participant = {
       ...identity,
@@ -965,6 +973,12 @@ export class AgentRoomCore {
     }
 
     try {
+      if (attachment.sessionId && !(await this.activeSession(attachment))) {
+        socket.close(4000, "Rejoin the room");
+
+        return;
+      }
+
       const text = raw instanceof ArrayBuffer ? new TextDecoder().decode(raw) : raw;
       const message = parseClientMessage(JSON.parse(text));
       await this.handleClientMessage(socket, attachment.participant, message);
@@ -1016,14 +1030,6 @@ export class AgentRoomCore {
     return (
       this.ctx.storage.sql.exec<SqlCountRow>("SELECT COUNT(*) AS count FROM relay_room").one()
         .count > 0
-    );
-  }
-
-  protected roomCreator(): string | undefined {
-    return (
-      this.ctx.storage.sql
-        .exec<RoomCreatorRow>("SELECT created_by FROM relay_room WHERE singleton = 1")
-        .toArray()[0]?.created_by ?? undefined
     );
   }
 
@@ -2183,15 +2189,73 @@ export class AgentRoomCore {
     });
   }
 
+  private async activeSession(attachment: z.infer<typeof socketAttachmentSchema>) {
+    const sub = attachment.participant.id.slice("sidequest:".length);
+
+    const active = await this.env.AUTH_DB?.prepare(
+      "SELECT 1 FROM session s JOIN account a ON a.userId=s.userId WHERE s.id=? AND julianday(s.expiresAt)>julianday(?) AND a.providerId=? AND a.accountId=?",
+    )
+      .bind(attachment.sessionId, new Date().toISOString(), "sidequest", sub)
+      .first();
+
+    return Boolean(active) && participantRole(sub, this.env) === attachment.participant.role;
+  }
+
+  // Coalesce bursts while a D1 check is in flight and deliver the messages in order.
+  private readonly pendingBroadcasts = new WeakMap<RoomSocket, string[]>();
+
   protected broadcast(message: ServerMessage) {
     const serialized = JSON.stringify(message);
 
     for (const socket of this.ctx.getWebSockets()) {
       try {
-        socket.send(serialized);
+        const attachment = admittedSocket(socket);
+
+        if (!attachment) {
+          socket.close(4000, "Rejoin the room");
+          continue;
+        }
+
+        if (!attachment.sessionId) {
+          socket.send(serialized);
+          continue;
+        }
+
+        const pending = this.pendingBroadcasts.get(socket);
+
+        if (pending) {
+          pending.push(serialized);
+          continue;
+        }
+
+        const queue = [serialized];
+        this.pendingBroadcasts.set(socket, queue);
+        this.ctx.waitUntil(this.flushBroadcasts(socket, attachment, queue));
       } catch {
         // The hibernation API owns cleanup for closed sockets.
       }
+    }
+  }
+
+  private async flushBroadcasts(
+    socket: RoomSocket,
+    attachment: z.infer<typeof socketAttachmentSchema>,
+    queue: string[],
+  ) {
+    try {
+      if (!(await this.activeSession(attachment))) {
+        socket.close(4000, "Rejoin the room");
+
+        return;
+      }
+
+      for (const item of queue) {
+        socket.send(item);
+      }
+    } catch {
+      socket.close(4000, "Rejoin the room");
+    } finally {
+      this.pendingBroadcasts.delete(socket);
     }
   }
 

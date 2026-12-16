@@ -30,7 +30,7 @@ This is a substantial correctness bug in the feature the repo exists for: hand o
 
 ## Findings considered and rejected
 
-- Role checks missing on `question.reply`, `agent.pause` and brief review: roles are query-selected by design (see `docs/reliability-audit.md`, "Rejected hypotheses"). They are not an authorization boundary. **Superseded:** roles now come from the GitHub session and gate prompting, answering, pausing and publication in live rooms.
+- Role checks missing on `question.reply`, `agent.pause` and brief review: roles are query-selected by design (see `docs/reliability-audit.md`, "Rejected hypotheses"). They are not an authorization boundary. **Superseded:** roles now come from the Sidequest subject allowlist and gate prompting, answering, pausing and publication in live rooms.
 - `handoffCors` reflects any Origin: no credentials are allowed, and tickets are hashed, origin-bound, one-use and expire after 60 s. **Superseded:** handoff routes now answer only Relay and the room's verified preview origins.
 - `/local-preview` hostname gate: Workers routes by zone hostname, and the route is enabled only in simulation mode or on loopback. **Superseded:** the route is now limited to local hostnames in every mode, because a registered preview moves every participant.
 - `pnpm audit` high advisory for `minimatch` (only through `@opencode/sdk > @opencode/util > @npmcli/*`): it's on a config-loading path that takes no user-controlled globs. Leave it to Dependabot.
