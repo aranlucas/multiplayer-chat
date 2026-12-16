@@ -11,7 +11,10 @@ minimumReleaseAge: 0
 
 overrides:
   "@ai-sdk/provider-utils@>=4.0.0 <4.0.33": "4.0.33"
+  "cross-spawn@>=7.0.0 <7.1.1": "^7.1.1"
   "undici@>=7.0.0 <7.29.1": "7.29.1"
+  "ws@>=8.0.0 <8.23.0": "^8.23.0"
+  "zod@<4.6.6": "^4.6.6"
 
 minimumReleaseAgeExclude:
   # Keep the SDK, plugin, and their provider packages on compatible releases.
