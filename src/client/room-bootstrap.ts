@@ -1,6 +1,7 @@
 import { draftStorageKey, writeDraft } from "./draft-storage";
 import { responseError } from "./response-error";
 import { handoffClientStateSchema, type HandoffClientState } from "../shared/handoff";
+import { DEMO_ROOM_ID } from "../shared/protocol";
 import { textOrFallback } from "../shared/text-fallback";
 import { z } from "zod";
 import { getIdentity, rememberIdentity, roomIdentitySchema, type RoomIdentity } from "./use-room";
@@ -13,13 +14,42 @@ export interface RelayBootstrap {
   draftStorageFailed?: boolean;
 }
 
-export function createThread() {
-  const nextRoomID = `session-${crypto.randomUUID()}`;
-  window.location.assign(`/r/${nextRoomID}${window.location.search}`);
+/** Asks Relay to create a room. Signed-out visitors sign in with GitHub first. */
+export async function createThread(
+  controlOrigin = window.location.origin,
+  navigate = (url: string) => window.location.assign(url),
+): Promise<void> {
+  // Previews send people back to Relay, which owns sign-in and room creation.
+  if (controlOrigin !== window.location.origin) {
+    navigate(`${controlOrigin}/`);
+
+    return;
+  }
+
+  const response = await fetch("/api/rooms", {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: "{}",
+  });
+
+  if (response.status === 401) {
+    const returnTo = `${window.location.pathname}${window.location.search}`;
+    navigate(`/api/auth/github/start?return=${encodeURIComponent(returnTo)}`);
+
+    return;
+  }
+
+  if (!response.ok) {
+    throw await responseError(response, "Unable to start a thread");
+  }
+
+  const { roomID } = z.object({ roomID: z.string() }).parse(await response.json());
+  navigate(`/r/${encodeURIComponent(roomID)}${window.location.search}`);
 }
 
 export async function resolveRelayBootstrap(): Promise<RelayBootstrap> {
-  const roomID = window.location.pathname.match(/^\/r\/([^/]+)/)?.[1] ?? "reconnect-loop";
+  const roomID = window.location.pathname.match(/^\/r\/([^/]+)/)?.[1] ?? DEMO_ROOM_ID;
   const params = new URLSearchParams(window.location.search);
   const storedControl = window.sessionStorage.getItem("relay:control-origin");
 

@@ -2,7 +2,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { RoomContext } from "@/server/agent-room-core";
 import { roomContext, TestRoom, simulationEnv } from "@test/server/fixtures/room";
 import { deferred } from "@test/server/fixtures/deferred";
-import { sealGitHubCredential } from "@/server/github-auth";
 import type { PullRequestResult } from "@/server/github-pull-request";
 import { DEFAULT_REPOSITORY, parseServerMessage } from "@/shared/protocol";
 import { BASE_COMMIT, fakeGitHub } from "@test/server/fixtures/github-api";
@@ -40,7 +39,11 @@ class PublishingRoom extends TestRoom {
     context: RoomContext,
     private readonly publish: () => Promise<PullRequestResult>,
   ) {
-    super(context, { ...simulationEnv, GITHUB_SESSION_SECRET: "local-test-key" });
+    super(context, {
+      ...simulationEnv,
+      GITHUB_SESSION_SECRET: "local-test-key",
+      RELAY_MAINTAINERS: "maintainer",
+    });
   }
   protected override publishPullRequest() {
     return this.publish();
@@ -175,8 +178,9 @@ describe("Cloudflare CLI Preview handoff", () => {
     ).toEqual([apiRequest, readinessRequest, apiRequest, readinessRequest]);
 
     const controlOrigin = "https://relay.example";
-    const participant = { id: "alice", name: "Alice", role: "maintainer" } as const;
+    const participant = { id: "alice", name: "Alice" };
 
+    // A signed-out handoff request carries no session, so the room assigns the guest role.
     const ticket = await room.createHandoff({
       participant,
       currentOrigin: controlOrigin,
@@ -194,7 +198,7 @@ describe("Cloudflare CLI Preview handoff", () => {
       }),
     ).resolves.toMatchObject({
       roomID: "room-1",
-      participant,
+      participant: { ...participant, role: "contributor" },
       clientState: { draft: "unsent" },
     });
   });
@@ -241,45 +245,12 @@ describe("Cloudflare CLI Preview handoff", () => {
 });
 
 describe("concurrent publication", () => {
-  it("publishes changes that arrive while the previous snapshot is being published", async () => {
-    const { context, database } = fixture();
-
-    const publish = vi
-      .fn()
-      .mockImplementationOnce(() => {
-        database.sql.exec(
-          "UPDATE relay_room SET workspace_revision = 2, published_workspace_revision = 1",
-        );
-
-        return Promise.resolve(publication("first"));
-      })
-      .mockImplementationOnce(() => {
-        database.sql.exec("UPDATE relay_room SET published_workspace_revision = 2");
-
-        return Promise.resolve(publication("second"));
-      });
-
-    const room = new PublishingRoom(context, publish);
-    room.seed("room-1");
-
-    const sealed = await sealGitHubCredential(
-      { accessToken: "synthetic", login: "maintainer" },
-      { GITHUB_SESSION_SECRET: "local-test-key" },
-    );
-
-    database.sql.exec(
-      "UPDATE relay_room SET workspace_revision = 1, github_credential = ?",
-      sealed,
-    );
-    expect(await room.publishSavedPullRequest()).toEqual(publication("second"));
-    expect(publish).toHaveBeenCalledTimes(2);
-  });
-  it("shares one GitHub publication between finishing turns and permits the next revision", async () => {
+  it("shares one GitHub publication between concurrent requests and permits the next revision", async () => {
     const { context } = fixture();
     let completion = deferred<PullRequestResult>();
     const publish = vi.fn(() => completion.promise);
     const room = new PublishingRoom(context, publish);
-    const input = { accessToken: "synthetic", login: "maintainer" };
+    const input = { accessToken: "synthetic", login: "maintainer", workspaceRevision: 0 };
     const first = room.createPullRequest(input);
     const second = room.createPullRequest(input);
     expect(publish).toHaveBeenCalledTimes(1);
@@ -301,7 +272,7 @@ describe("concurrent publication", () => {
       .mockResolvedValue(publication("retry"));
 
     const room = new PublishingRoom(context, publish);
-    const input = { accessToken: "synthetic", login: "maintainer" };
+    const input = { accessToken: "synthetic", login: "maintainer", workspaceRevision: 0 };
     await expect(room.createPullRequest(input)).rejects.toThrow("GitHub unavailable");
     await expect(room.createPullRequest(input)).resolves.toEqual(publication("retry"));
   });
@@ -311,7 +282,7 @@ describe("pull request lifecycle", () => {
   it("leaves GitHub untouched if Relay cannot save the publishing credential", async () => {
     const { context, database } = fixture();
     const room = new TestRoom(context, simulationEnv);
-    room.seed("room-1");
+    room.seed("room-1", "maintainer");
     room.changeWorkspace([{ path: "src/index.ts", content: "pink" }]);
     database.sql.exec(
       "INSERT INTO relay_workspace_files (path, content) VALUES ('src/index.ts', 'blue')",
@@ -324,7 +295,11 @@ describe("pull request lifecycle", () => {
     vi.stubGlobal("fetch", github.fetcher);
 
     await expect(
-      room.createPullRequest({ accessToken: "synthetic", login: "maintainer" }),
+      room.createPullRequest({
+        accessToken: "synthetic",
+        login: "maintainer",
+        workspaceRevision: 1,
+      }),
     ).rejects.toThrow("GitHub session encryption is not configured");
     expect(github.requests.filter((request) => request.method !== "GET")).toEqual([]);
     expect(room.info().publishedWorkspaceRevision).toBe(0);
@@ -338,7 +313,7 @@ describe("pull request lifecycle", () => {
       GITHUB_SESSION_SECRET: "local-test-key",
     });
 
-    room.seed("room-1");
+    room.seed("room-1", "maintainer");
     room.changeWorkspace([{ path: "src/index.ts", content: "pink" }]);
 
     database.sql.exec(
@@ -352,7 +327,11 @@ describe("pull request lifecycle", () => {
     vi.stubGlobal("fetch", github.fetcher);
 
     await expect(
-      room.createPullRequest({ accessToken: "synthetic", login: "maintainer" }),
+      room.createPullRequest({
+        accessToken: "synthetic",
+        login: "maintainer",
+        workspaceRevision: 2,
+      }),
     ).resolves.toMatchObject({ number: 43 });
 
     expect(room.info()).toMatchObject({

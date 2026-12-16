@@ -10,6 +10,9 @@ export const DEFAULT_REPOSITORY = "aranlucas/multiplayer-chat";
 
 export const DEFAULT_BRANCH = "main";
 
+/** The shared room linked from the landing page. It is a read-only demonstration, never a live agent room. */
+export const DEMO_ROOM_ID = "reconnect-loop";
+
 export interface Participant {
   id: string;
   name: string;
@@ -59,6 +62,7 @@ export interface RoomInfo {
   pullRequestBranch?: string;
   pullRequestRepository?: string;
   pullRequestHeadSHA?: string;
+  /** Always false: Relay publishes only when a maintainer confirms. Kept for clients built before that change. */
   autoPublishConfigured: boolean;
   latestRevision?: RoomRevision;
   activeRevision?: RoomRevision;
@@ -159,6 +163,14 @@ export interface RoomDecision {
   createdAt: number;
 }
 
+/** What the server lets this connection do; roles come from the GitHub session, never from the client. */
+export interface RoomViewer {
+  participant: Pick<Participant, "id" | "name" | "role" | "color">;
+  canPrompt: boolean;
+  canManage: boolean;
+  notice?: string;
+}
+
 export interface RoomSnapshot {
   type: "snapshot";
   room: RoomInfo;
@@ -169,6 +181,7 @@ export interface RoomSnapshot {
   queue: QueuedPrompt[];
   brief: ImplementationBrief;
   decisions: RoomDecision[];
+  viewer?: RoomViewer;
 }
 
 export type ServerMessage =
@@ -246,7 +259,7 @@ export function safeRoomID(value: string): string {
     .replaceAll(/[^a-z0-9-_]/g, "-")
     .replaceAll(/-+/g, "-");
 
-  return normalized.slice(0, 64) || "reconnect-loop";
+  return normalized.slice(0, 64) || DEMO_ROOM_ID;
 }
 
 export function safeParticipantName(value: string | null): string {
@@ -521,6 +534,14 @@ const serverMessageSchema = z.discriminatedUnion("type", [
     ),
     brief: briefSchema,
     decisions: z.array(decisionSchema),
+    viewer: z
+      .object({
+        participant: actorSchema,
+        canPrompt: z.boolean(),
+        canManage: z.boolean(),
+        notice: z.string().optional(),
+      })
+      .optional(),
   }),
   z.object({ type: z.literal("event"), event: eventSchema }),
   z.object({ type: z.literal("presence"), participants: z.array(participantSchema) }),

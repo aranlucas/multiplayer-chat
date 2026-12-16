@@ -28,15 +28,18 @@ export class AgentRoom extends DurableObject<WorkerEnv> {
   ): ReturnType<AgentRoomCore["initialize"]> {
     return this.core.initialize(...args);
   }
+  create(...args: Parameters<AgentRoomCore["create"]>): ReturnType<AgentRoomCore["create"]> {
+    return this.core.create(...args);
+  }
+  allowsOrigin(
+    ...args: Parameters<AgentRoomCore["allowsOrigin"]>
+  ): ReturnType<AgentRoomCore["allowsOrigin"]> {
+    return this.core.allowsOrigin(...args);
+  }
   createPullRequest(
     ...args: Parameters<AgentRoomCore["createPullRequest"]>
   ): ReturnType<AgentRoomCore["createPullRequest"]> {
     return this.core.createPullRequest(...args);
-  }
-  publishSavedPullRequest(
-    ...args: Parameters<AgentRoomCore["publishSavedPullRequest"]>
-  ): ReturnType<AgentRoomCore["publishSavedPullRequest"]> {
-    return this.core.publishSavedPullRequest(...args);
   }
   recordDeployment(
     ...args: Parameters<AgentRoomCore["recordDeployment"]>

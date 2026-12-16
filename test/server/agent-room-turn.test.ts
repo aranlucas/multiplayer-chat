@@ -18,6 +18,8 @@ const execution = {
 };
 
 import { AgentRoomCore, type RoomContext, type RoomSocket } from "@/server/agent-room-core";
+import { GitHubPullRequestClient } from "@/server/github-pull-request";
+import { VIEWER_LOGIN_HEADER } from "@/server/room-access";
 import { RepositoryWorkspace } from "@/server/workspace";
 import { parseServerMessage } from "@/shared/protocol";
 
@@ -59,7 +61,8 @@ async function createRoom(mode: "live" | "simulation" = "live") {
     close: () => {},
     serializeAttachment: () => {},
     deserializeAttachment: () => ({
-      participant: { id: "p1", name: "Maya", role: "maintainer", color: "blue" },
+      participant: { id: "github:maya", name: "maya", role: "maintainer", color: "blue" },
+      admitted: true,
     }),
     send: (message: string) => {
       messages.push(parseServerMessage(message));
@@ -94,7 +97,7 @@ async function createRoom(mode: "live" | "simulation" = "live") {
 
   const room = new AgentRoomCore(context, env, mode === "live" ? { runner: execution } : {});
   await Promise.all(pending);
-  await room.initialize("room-1");
+  await room.create({ roomID: "room-1", creator: "maya" });
   await Promise.all(pending);
 
   return {
@@ -103,9 +106,11 @@ async function createRoom(mode: "live" | "simulation" = "live") {
     room,
     send: (message: ClientMessage) => room.webSocketMessage(socket, JSON.stringify(message)),
     snapshot: async () => {
-      const message = parseServerMessage(
-        await (await room.fetch(new Request("https://room.test"))).text(),
-      );
+      const request = new Request("https://room.test", {
+        headers: { [VIEWER_LOGIN_HEADER]: "maya" },
+      });
+
+      const message = parseServerMessage(await (await room.fetch(request)).text());
 
       if (message.type !== "snapshot") {
         throw new Error("Expected room snapshot");
@@ -200,7 +205,7 @@ describe("room turn ownership", () => {
 
   it("pauses immediately, saves interrupted edits and never publishes a late success", async () => {
     const fixture = await createRoom();
-    const publish = vi.spyOn(fixture.room, "publishSavedPullRequest").mockResolvedValue(undefined);
+    const publish = vi.spyOn(GitHubPullRequestClient.prototype, "publish");
     const turn = controlledTurn();
     const request = fixture.send({ type: "prompt", text: "edit", delivery: "steer" });
     await turn.started;
@@ -410,7 +415,11 @@ it("excludes competing work during configuration and releases the guard after fa
     requestID: "second",
   });
   await expect(
-    fixture.room.createPullRequest({ accessToken: "synthetic", login: "synthetic" }),
+    fixture.room.createPullRequest({
+      accessToken: "synthetic",
+      login: "maya",
+      workspaceRevision: 0,
+    }),
   ).rejects.toThrow("Wait for repository configuration");
   expect(execution.turn).not.toHaveBeenCalled();
   expect(configure).toHaveBeenCalledTimes(1);

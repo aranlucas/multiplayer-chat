@@ -20,7 +20,7 @@ One room owns the event history, agent session and repository workspace. People 
 
 ## Operating Context
 
-A browser link joins a room. Maintainers configure the public repository and model, review tool permission requests and publish changes. Contributors participate within their existing authority. Local deterministic simulation supports demonstrations without live provider credentials.
+A browser link joins a room; when the live agent can run, participants sign in with GitHub first. The server assigns roles: a room's creator and allowlisted maintainers configure the public repository and model, steer the agent, review tool permission requests and publish changes, each push confirmed explicitly. Contributors follow the work, review the brief and record their feedback. Local deterministic simulation supports demonstrations without live provider credentials.
 
 ## Capabilities and Constraints
 

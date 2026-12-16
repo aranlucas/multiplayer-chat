@@ -1,8 +1,13 @@
 import { ArrowRight, Check, GitBranch, ShieldCheck, Zap } from "lucide-react";
 import { useState } from "react";
-import { createThread } from "./room-bootstrap";
+import { DEMO_ROOM_ID } from "../shared/protocol";
+import { useStartThread } from "./use-start-thread";
+
+const demoRoom = `/r/${DEMO_ROOM_ID}`;
 
 export function LandingPage() {
+  const thread = useStartThread();
+
   return (
     <div className="landing">
       <a className="skip-link" href="#landing-content">
@@ -16,8 +21,8 @@ export function LandingPage() {
         <nav aria-label="Product">
           <a href="#the-room">The room</a>
           <a href="#how">How it works</a>
-          <a href="/r/reconnect-loop">
-            Open a room <ArrowRight size={16} aria-hidden />
+          <a href={demoRoom}>
+            Watch the demo <ArrowRight size={16} aria-hidden />
           </a>
         </nav>
       </header>
@@ -34,7 +39,12 @@ export function LandingPage() {
               A shared coding room for people and an OpenCode agent. Work on one repository, steer
               the next move, and see it happen together.
             </p>
-            <button className="landing-start" type="button" onClick={createThread}>
+            <button
+              className="landing-start"
+              type="button"
+              onClick={thread.start}
+              disabled={thread.starting}
+            >
               Start a thread <ArrowRight size={22} aria-hidden />
             </button>
           </div>
@@ -121,8 +131,8 @@ export function LandingPage() {
                 </p>
               </div>
             </div>
-            <a href="/r/reconnect-loop">
-              See the room <ArrowRight size={18} aria-hidden />
+            <a href={demoRoom}>
+              See the demo room <ArrowRight size={18} aria-hidden />
             </a>
           </div>
         </section>
@@ -156,11 +166,21 @@ export function LandingPage() {
             <br />
             move together.
           </h2>
-          <button className="landing-start" type="button" onClick={createThread}>
+          <button
+            className="landing-start"
+            type="button"
+            onClick={thread.start}
+            disabled={thread.starting}
+          >
             Start a thread <ArrowRight size={22} aria-hidden />
           </button>
         </section>
       </main>
+      {thread.error ? (
+        <div role="alert" className="error-toast">
+          {thread.error}
+        </div>
+      ) : null}
       <footer className="landing-footer">
         <a className="brand" href="/" aria-label="Relay home">
           <Zap size={22} aria-hidden />
@@ -171,8 +191,8 @@ export function LandingPage() {
           <br />
           Live tools and publication depend on the room’s configured services.
         </p>
-        <a href="/r/reconnect-loop">
-          Open a room <ArrowRight size={16} aria-hidden />
+        <a href={demoRoom}>
+          Watch the demo <ArrowRight size={16} aria-hidden />
         </a>
       </footer>
     </div>

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { draftStorageKey } from "@/client/draft-storage";
-import { resolveRelayBootstrap } from "@/client/room-bootstrap";
+import { createThread, resolveRelayBootstrap } from "@/client/room-bootstrap";
 
 type StorageEntry = [key: string, value: string];
 
@@ -120,3 +120,66 @@ it.each([
     expect(window.location.hash).toBe("#handoff=ticket");
   },
 );
+
+describe("starting a thread", () => {
+  it("asks the server for a room and opens the ID it returns", async () => {
+    window.history.replaceState(null, "", "/?name=Alice");
+
+    const fetcher = vi
+      .fn()
+      .mockResolvedValue(Response.json({ roomID: "session-1" }, { status: 201 }));
+
+    vi.stubGlobal("fetch", fetcher);
+    const navigate = vi.fn();
+
+    await createThread(window.location.origin, navigate);
+
+    expect(fetcher).toHaveBeenCalledWith("/api/rooms", expect.objectContaining({ method: "POST" }));
+    expect(navigate).toHaveBeenCalledExactlyOnceWith("/r/session-1?name=Alice");
+  });
+
+  it("sends a signed-out visitor through GitHub sign-in and back", async () => {
+    window.history.replaceState(null, "", "/r/reconnect-loop");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(Response.json({ error: "Sign in" }, { status: 401 })),
+    );
+    const navigate = vi.fn();
+
+    await createThread(window.location.origin, navigate);
+
+    expect(navigate).toHaveBeenCalledExactlyOnceWith(
+      "/api/auth/github/start?return=%2Fr%2Freconnect-loop",
+    );
+  });
+
+  it("surfaces a refusal without opening a room", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValue(
+          Response.json({ error: "@octocat cannot start live rooms" }, { status: 403 }),
+        ),
+    );
+    const navigate = vi.fn();
+
+    await expect(createThread(window.location.origin, navigate)).rejects.toThrow(
+      "@octocat cannot start live rooms",
+    );
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it("sends preview visitors back to Relay to start a thread", async () => {
+    const fetcher = vi.fn();
+    vi.stubGlobal("fetch", fetcher);
+    const navigate = vi.fn();
+
+    await createThread("https://relay-multiplayer-agent.aranlucas.workers.dev", navigate);
+
+    expect(navigate).toHaveBeenCalledExactlyOnceWith(
+      "https://relay-multiplayer-agent.aranlucas.workers.dev/",
+    );
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+});

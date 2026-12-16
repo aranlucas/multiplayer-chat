@@ -11,23 +11,34 @@ import {
   githubOAuthConfigured,
   readGitHubSession,
 } from "./server/github-auth";
+import {
+  forwardWithViewer,
+  railwaySandboxConfigured,
+  rejectedSocket,
+  roomCreation,
+  sameHost,
+} from "./server/room-access";
+import { secretsEqual } from "./server/secret-compare";
 
 interface AppBindings {
   Bindings: WorkerEnv;
 }
 
-interface PullRequestInput {
-  title?: string;
-  body?: string;
-}
+// A publication names the workspace revision the maintainer reviewed, so nothing newer is pushed.
+const pullRequestInputSchema = z.object({
+  title: z.string().optional(),
+  body: z.string().optional(),
+  workspaceRevision: z.number().int().nonnegative(),
+});
 
+// Roles are never accepted from the client; the room derives them from the GitHub session.
 const handoffInputSchema = z.object({
-  participant: z
-    .object({ id: z.string(), name: z.string(), role: z.string().optional() })
-    .optional(),
+  participant: z.object({ id: z.string(), name: z.string() }).optional(),
   currentOrigin: z.string().optional(),
   clientState: handoffClientStateSchema.optional(),
 });
+
+const FOREIGN_ORIGIN = "This page cannot use the room";
 
 interface RedeemHandoffInput {
   token?: string;
@@ -67,12 +78,6 @@ app.get("/api/health", (context) => {
   });
 });
 
-function railwaySandboxConfigured(env: WorkerEnv): boolean {
-  const token = env.RAILWAY_TOKEN ?? env.RAILWAY_API_TOKEN;
-
-  return Boolean(token && env.RAILWAY_ENVIRONMENT_ID);
-}
-
 app.get("/api/auth/github/start", async (context) => {
   try {
     return await beginGitHubAuthorization(context.req.raw, context.env);
@@ -111,8 +116,35 @@ app.post("/api/auth/github/logout", (context) => {
   return context.json({ ok: true });
 });
 
+// Rooms are created explicitly with an unguessable ID. Visiting an unknown room never creates one.
+app.post("/api/rooms", async (context) => {
+  if (!sameHost(context.req.header("Origin") ?? "", context.req.url)) {
+    return context.json({ error: "Starting a thread requires a same-origin request" }, 403);
+  }
+
+  const auth = await readGitHubSession(context.req.raw, context.env);
+
+  if (auth.setCookie) {
+    context.header("Set-Cookie", auth.setCookie);
+  }
+
+  const creation = roomCreation(context.env, auth.session?.login);
+
+  if (!creation.allowed) {
+    return context.json(
+      { error: creation.error, signInRequired: creation.status === 401 },
+      creation.status,
+    );
+  }
+
+  const roomID = `session-${crypto.randomUUID()}`;
+  await context.env.AGENT_ROOMS.getByName(roomID).create({ roomID, creator: creation.creator });
+
+  return context.json({ roomID }, 201);
+});
+
 app.post("/api/rooms/:room/pull-requests", async (context) => {
-  if (context.req.header("Origin") !== new URL(context.req.url).origin) {
+  if (!sameHost(context.req.header("Origin") ?? "", context.req.url)) {
     return context.json({ error: "Pull request creation requires a same-origin request" }, 403);
   }
 
@@ -126,19 +158,29 @@ app.post("/api/rooms/:room/pull-requests", async (context) => {
     context.header("Set-Cookie", auth.setCookie);
   }
 
+  const input = pullRequestInputSchema.safeParse(await context.req.json().catch(() => null));
+
+  if (!input.success) {
+    return context.json(
+      { error: "Choose the changes to publish: reload the room and confirm the push again" },
+      400,
+    );
+  }
+
   try {
     const roomID = safeRoomID(context.req.param("room"));
-
-    const input: PullRequestInput = await context.req.json<PullRequestInput>().catch(() => ({}));
-
     const stub = context.env.AGENT_ROOMS.getByName(roomID);
-    await stub.initialize(roomID);
+
+    if (!(await stub.initialize(roomID))) {
+      return context.json({ error: "Room not found" }, 404);
+    }
 
     const pullRequest = await stub.createPullRequest({
       accessToken: auth.session.accessToken,
       login: auth.session.login,
-      title: input.title,
-      body: input.body,
+      workspaceRevision: input.data.workspaceRevision,
+      title: input.data.title,
+      body: input.data.body,
     });
 
     return context.json({ pullRequest });
@@ -148,13 +190,17 @@ app.post("/api/rooms/:room/pull-requests", async (context) => {
 });
 
 app.options("/api/rooms/:room/handoffs", (context) =>
-  handoffCors(context.req.raw, new Response(null, { status: 204 })),
+  handoffPreflight(context.req.raw, context.req.param("room"), context.env),
 );
 
 app.post("/api/rooms/:room/handoffs", async (context) => {
-  try {
-    const roomID = safeRoomID(context.req.param("room"));
+  const roomID = safeRoomID(context.req.param("room"));
 
+  if (!(await handoffOriginAllowed(context.req.raw, roomID, context.env))) {
+    return context.json({ error: FOREIGN_ORIGIN }, 403);
+  }
+
+  try {
     const input = handoffInputSchema.parse(await context.req.json());
 
     if (!input.participant?.id || !input.participant.name) {
@@ -162,14 +208,19 @@ app.post("/api/rooms/:room/handoffs", async (context) => {
     }
 
     const stub = context.env.AGENT_ROOMS.getByName(roomID);
-    await stub.initialize(roomID);
+
+    if (!(await stub.initialize(roomID))) {
+      return handoffCors(context.req.raw, context.json({ error: "Room not found" }, 404));
+    }
+
+    const auth = await readGitHubSession(context.req.raw, context.env);
 
     const handoff = await stub.createHandoff({
       participant: {
         id: input.participant.id,
         name: safeParticipantName(input.participant.name),
-        role: input.participant.role === "contributor" ? "contributor" : "maintainer",
       },
+      login: auth.session?.login,
       clientState: input.clientState,
       currentOrigin:
         input.currentOrigin ?? context.req.header("Origin") ?? new URL(context.req.url).origin,
@@ -183,12 +234,17 @@ app.post("/api/rooms/:room/handoffs", async (context) => {
 });
 
 app.options("/api/rooms/:room/handoffs/redeem", (context) =>
-  handoffCors(context.req.raw, new Response(null, { status: 204 })),
+  handoffPreflight(context.req.raw, context.req.param("room"), context.env),
 );
 
 app.post("/api/rooms/:room/handoffs/redeem", async (context) => {
+  const roomID = safeRoomID(context.req.param("room"));
+
+  if (!(await handoffOriginAllowed(context.req.raw, roomID, context.env))) {
+    return context.json({ error: FOREIGN_ORIGIN }, 403);
+  }
+
   try {
-    const roomID = safeRoomID(context.req.param("room"));
     const input = await context.req.json<RedeemHandoffInput>();
 
     if (!input.token) {
@@ -196,7 +252,10 @@ app.post("/api/rooms/:room/handoffs/redeem", async (context) => {
     }
 
     const stub = context.env.AGENT_ROOMS.getByName(roomID);
-    await stub.initialize(roomID);
+
+    if (!(await stub.initialize(roomID))) {
+      return handoffCors(context.req.raw, context.json({ error: "Room not found" }, 404));
+    }
 
     const result = await stub.redeemHandoff({
       token: input.token,
@@ -210,13 +269,17 @@ app.post("/api/rooms/:room/handoffs/redeem", async (context) => {
 });
 
 app.options("/api/rooms/:room/revisions/activate", (context) =>
-  handoffCors(context.req.raw, new Response(null, { status: 204 })),
+  handoffPreflight(context.req.raw, context.req.param("room"), context.env),
 );
 
 app.post("/api/rooms/:room/revisions/activate", async (context) => {
-  try {
-    const roomID = safeRoomID(context.req.param("room"));
+  const roomID = safeRoomID(context.req.param("room"));
 
+  if (!(await handoffOriginAllowed(context.req.raw, roomID, context.env))) {
+    return context.json({ error: FOREIGN_ORIGIN }, 403);
+  }
+
+  try {
     const input = await context.req.json<ActivateRevisionInput>();
 
     if (!input.revisionID) {
@@ -224,7 +287,10 @@ app.post("/api/rooms/:room/revisions/activate", async (context) => {
     }
 
     const stub = context.env.AGENT_ROOMS.getByName(roomID);
-    await stub.initialize(roomID);
+
+    if (!(await stub.initialize(roomID))) {
+      return handoffCors(context.req.raw, context.json({ error: "Room not found" }, 404));
+    }
 
     const revision = await stub.activateRevision({
       revisionID: input.revisionID,
@@ -238,11 +304,9 @@ app.post("/api/rooms/:room/revisions/activate", async (context) => {
   }
 });
 
+// Registering a preview moves every participant to it, so only local development may do it.
 app.post("/api/rooms/:room/local-preview", async (context) => {
-  const hostname = new URL(context.req.url).hostname;
-  const localRequest = hostname === "127.0.0.1" || hostname === "localhost";
-
-  if (context.env.OPENCODE_MODE !== "simulation" && !localRequest) {
+  if (!localHostname(new URL(context.req.url).hostname)) {
     return context.json({ error: "Local previews are disabled" }, 404);
   }
 
@@ -257,7 +321,10 @@ app.post("/api/rooms/:room/local-preview", async (context) => {
 
     await verifyPreview(input.previewURL, input.commitSHA);
     const stub = context.env.AGENT_ROOMS.getByName(roomID);
-    await stub.initialize(roomID);
+
+    if (!(await stub.initialize(roomID))) {
+      return context.json({ error: "Room not found" }, 404);
+    }
 
     return context.json({
       revision: await stub.createLocalPreview({
@@ -273,7 +340,10 @@ app.post("/api/rooms/:room/local-preview", async (context) => {
 app.post("/api/deployments", async (context) => {
   const expected = context.env.RELAY_DEPLOYMENT_WEBHOOK_SECRET;
 
-  if (!expected || context.req.header("Authorization") !== `Bearer ${expected}`) {
+  if (
+    !expected ||
+    !(await secretsEqual(context.req.header("Authorization") ?? "", `Bearer ${expected}`))
+  ) {
     return context.json({ error: "Unauthorized deployment callback" }, 401);
   }
 
@@ -294,7 +364,10 @@ app.post("/api/deployments", async (context) => {
 
     const roomID = safeRoomID(input.roomID);
     const stub = context.env.AGENT_ROOMS.getByName(roomID);
-    await stub.initialize(roomID);
+
+    if (!(await stub.initialize(roomID))) {
+      return context.json({ error: "Room not found" }, 404);
+    }
 
     return context.json({
       revision: await stub.recordDeployment({
@@ -314,15 +387,32 @@ app.post("/api/deployments", async (context) => {
 app.all("/api/rooms/:room/*", async (context) => {
   const roomID = safeRoomID(context.req.param("room"));
   const url = new URL(context.req.url);
+  const upgrade = context.req.header("Upgrade")?.toLowerCase() === "websocket";
 
   if (url.searchParams.has("name")) {
     url.searchParams.set("name", safeParticipantName(url.searchParams.get("name")));
   }
 
   const stub = context.env.AGENT_ROOMS.getByName(roomID);
-  await stub.initialize(roomID);
 
-  return stub.fetch(new Request(url, context.req.raw));
+  if (!(await stub.initialize(roomID))) {
+    return upgrade
+      ? rejectedSocket(4404, "Room not found")
+      : context.json({ error: "Room not found" }, 404);
+  }
+
+  // The room trusts only the login the Worker read from the encrypted session cookie.
+  const auth = await readGitHubSession(context.req.raw, context.env);
+  const response = await stub.fetch(forwardWithViewer(context.req.raw, url, auth.session?.login));
+
+  if (!auth.setCookie || response.webSocket) {
+    return response;
+  }
+
+  const headers = new Headers(response.headers);
+  headers.append("Set-Cookie", auth.setCookie);
+
+  return new Response(response.body, { status: response.status, headers });
 });
 
 app.all("*", (context) => context.env.ASSETS.fetch(context.req.raw));
@@ -331,6 +421,27 @@ export default app;
 
 function errorMessage(cause: unknown): string {
   return cause instanceof Error ? cause.message : "Request failed";
+}
+
+function localHostname(hostname: string): boolean {
+  return hostname === "localhost" || hostname === "127.0.0.1" || hostname.endsWith(".localhost");
+}
+
+/** Relay itself, or a verified preview of this room, may hand participants off. */
+function handoffOriginAllowed(request: Request, roomID: string, env: WorkerEnv): Promise<boolean> {
+  const origin = request.headers.get("Origin");
+
+  if (!origin || sameHost(origin, request.url)) {
+    return Promise.resolve(true);
+  }
+
+  return env.AGENT_ROOMS.getByName(roomID).allowsOrigin(origin);
+}
+
+async function handoffPreflight(request: Request, room: string, env: WorkerEnv) {
+  return (await handoffOriginAllowed(request, safeRoomID(room), env))
+    ? handoffCors(request, new Response(null, { status: 204 }))
+    : new Response(null, { status: 403 });
 }
 
 function handoffCors(request: Request, response: Response): Response {

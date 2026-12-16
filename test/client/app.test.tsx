@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { RoomInfo } from "@/shared/protocol";
+import type { RoomInfo, RoomViewer } from "@/shared/protocol";
 import { resolveRelayBootstrap, type RelayBootstrap } from "@/client/room-bootstrap";
 import { useRoom, type RoomState } from "@/client/use-room";
 import { App, type AppDependencies } from "@/client/app";
@@ -9,8 +9,14 @@ import { draftStorageKey } from "@/client/draft-storage";
 
 const ok = () => true;
 
+const maintainerView: RoomViewer = {
+  participant: { id: "github:qa", name: "QA", role: "maintainer", color: "blue" },
+  canPrompt: true,
+  canManage: true,
+};
+
 const harness = (() => {
-  const createPullRequest = vi.fn((): Promise<string | undefined> =>
+  const createPullRequest = vi.fn((_workspaceRevision: number): Promise<string | undefined> =>
     Promise.resolve<string | undefined>(undefined),
   );
 
@@ -137,7 +143,10 @@ beforeEach(() => {
   harness.github.state.creating = false;
   harness.github.state.error = undefined;
   harness.roomState.room = unpublishedRoom();
+  harness.roomState.viewer = maintainerView;
+  harness.roomState.rejection = undefined;
   harness.actions.prompt.mockReset().mockReturnValue(true);
+  harness.github.connect.mockClear();
 });
 
 afterEach(() => {
@@ -150,46 +159,51 @@ afterEach(() => {
   window.history.replaceState(null, "", "/");
 });
 
-describe("GitHub auto-publish effect", () => {
-  it("publishes unpublished idle work once, ignoring unrelated room ticks", () => {
+describe("GitHub publication", () => {
+  it("never publishes on its own, however the room changes", () => {
     const { rerender } = renderApp();
-    expect(harness.createPullRequest).toHaveBeenCalledTimes(1);
 
-    harness.roomState.room = unpublishedRoom({ title: "Ticked title" });
+    harness.roomState.room = unpublishedRoom({ workspaceRevision: 3, title: "Ticked title" });
     rerender(<App bootstrap={bootstrap} dependencies={dependencies} />);
-    expect(harness.createPullRequest).toHaveBeenCalledTimes(1);
-  });
-
-  it("retries the same revision after github.error clears", () => {
-    const { rerender } = renderApp();
-    expect(harness.createPullRequest).toHaveBeenCalledTimes(1);
-
-    harness.github.state.error = "Pull request creation failed";
-    rerender(<App bootstrap={bootstrap} dependencies={dependencies} />);
-    expect(harness.createPullRequest).toHaveBeenCalledTimes(1);
-
-    harness.github.state.error = undefined;
-    rerender(<App bootstrap={bootstrap} dependencies={dependencies} />);
-    expect(harness.createPullRequest).toHaveBeenCalledTimes(2);
-  });
-
-  it("publishes a newer workspace revision even while a previous error is showing", () => {
-    const { rerender } = renderApp();
-    expect(harness.createPullRequest).toHaveBeenCalledTimes(1);
-
-    harness.github.state.error = "Pull request creation failed";
-    rerender(<App bootstrap={bootstrap} dependencies={dependencies} />);
-    expect(harness.createPullRequest).toHaveBeenCalledTimes(1);
-
-    harness.roomState.room = unpublishedRoom({ workspaceRevision: 3 });
-    rerender(<App bootstrap={bootstrap} dependencies={dependencies} />);
-    expect(harness.createPullRequest).toHaveBeenCalledTimes(2);
-  });
-
-  it("does not auto-publish when GitHub still reports an error and nothing has been attempted", () => {
-    harness.github.state.error = "Unable to read the GitHub connection";
-    renderApp();
     expect(harness.createPullRequest).not.toHaveBeenCalled();
+  });
+
+  it("publishes the revision on screen when a maintainer confirms", () => {
+    renderApp();
+    fireEvent.click(screen.getByRole("button", { name: "Create pull request" }));
+    expect(harness.createPullRequest).toHaveBeenCalledExactlyOnceWith(2);
+  });
+
+  it("shows contributors the room's notice and offers no prompt or publication", () => {
+    harness.roomState.viewer = {
+      participant: { ...maintainerView.participant, role: "contributor" },
+      canPrompt: false,
+      canManage: false,
+      notice: "Only room maintainers can prompt the live agent or approve its requests.",
+    };
+    renderApp();
+
+    expect(screen.getByRole("note").textContent).toBe(
+      "Only room maintainers can prompt the live agent or approve its requests.",
+    );
+    expect(composer()).toHaveProperty("disabled", true);
+    expect(screen.getByRole("button", { name: "Create pull request" })).toHaveProperty(
+      "disabled",
+      true,
+    );
+  });
+
+  it("asks a signed-out visitor to sign in when the room refuses them", () => {
+    harness.roomState.rejection = {
+      reason: "sign-in-required",
+      message: "Sign in with GitHub to join this live room",
+    };
+    renderApp();
+
+    expect(screen.getByText("Sign in with GitHub to join this live room")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Sign in with GitHub" }));
+    expect(harness.github.connect).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("textbox", { name: "Ask or steer the agent" })).toBeNull();
   });
 });
 

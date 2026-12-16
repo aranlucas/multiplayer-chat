@@ -43,8 +43,8 @@ export class TestRoom extends AgentRoomCore {
   ) {
     super(context, env, dependencies);
   }
-  seed(roomID: string) {
-    this.ensureRoom(roomID);
+  seed(roomID: string, createdBy?: string) {
+    this.ensureRoom(roomID, createdBy);
   }
   nativeEvent(...args: Parameters<AgentRoomCore["handleNativeRunnerEvent"]>) {
     this.handleNativeRunnerEvent(...args);

@@ -25,7 +25,7 @@ export default defineConfig({
         extends: true,
         test: {
           name: "node",
-          setupFiles: ["./test/setup-network.ts"],
+          setupFiles: ["./test/setup-network.ts", "./test/setup-workers-crypto.ts"],
           include: ["test/**/*.test.{ts,tsx}"],
           exclude: ["test/server/*-workerd.test.ts"],
           environment: "node",

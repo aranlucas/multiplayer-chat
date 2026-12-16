@@ -9,7 +9,7 @@ export {
 } from "../shared/handoff";
 
 import { textOrFallback } from "../shared/text-fallback";
-import { subscribeToRoom } from "./room-connection";
+import { subscribeToRoom, type RoomRejection } from "./room-connection";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { queuedPrompts } from "../shared/protocol";
 import type {
@@ -22,6 +22,7 @@ import type {
   QueuedPrompt,
   RoomInfo,
   RoomDecision,
+  RoomViewer,
   ServerMessage,
   TimelineEvent,
 } from "../shared/protocol";
@@ -29,6 +30,10 @@ import { coalesceTimelineEvents } from "./coalesce-events";
 
 export interface RoomState {
   room?: RoomInfo;
+  /** Who the server admitted this connection as, and what it may do. */
+  viewer?: RoomViewer;
+  /** Set when the room refused the connection; the client stops reconnecting. */
+  rejection?: { reason: RoomRejection; message: string };
   models: OpenCodeModelOption[];
   participants: Participant[];
   events: TimelineEvent[];
@@ -78,11 +83,8 @@ export function getIdentity(roomID: string): RoomIdentity {
     textOrFallback(remembered?.name, "You"),
   );
 
-  const requestedRole = params.has("role")
-    ? params.get("role") === "contributor"
-      ? "contributor"
-      : "maintainer"
-    : (remembered?.role ?? "maintainer");
+  // Only a display hint: the server assigns the role from the GitHub session.
+  const requestedRole = remembered?.role ?? "contributor";
 
   const storageKey = `relay:${roomID}:${requestedName}:participant`;
 
@@ -146,6 +148,7 @@ export function useRoom(
         return {
           ...current,
           room: message.room,
+          viewer: message.viewer,
           models: message.models,
           participants: message.participants,
           events: coalesceTimelineEvents(message.events),
@@ -192,12 +195,12 @@ export function useRoom(
     });
   }, []);
 
-  const { id, name, role } = identity;
+  const { id, name } = identity;
   useEffect(() => {
     const subscription = subscribeToRoom(
       roomID,
       controlOrigin,
-      { id, name, role },
+      { id, name },
       {
         onSocket: (socket) => {
           socketRef.current = socket;
@@ -211,11 +214,17 @@ export function useRoom(
         onMessage: handleMessage,
         onInvalidMessage: () =>
           setState((current) => ({ ...current, error: "Received an unreadable room event" })),
+        onRejected: (reason, message) =>
+          setState((current) => ({
+            ...current,
+            connection: "offline",
+            rejection: { reason, message },
+          })),
       },
     );
 
     return subscription;
-  }, [controlOrigin, handleMessage, id, name, role, roomID]);
+  }, [controlOrigin, handleMessage, id, name, roomID]);
 
   const send = useCallback((message: ClientMessage) => {
     const socket = socketRef.current;

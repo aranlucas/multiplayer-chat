@@ -36,6 +36,8 @@ const productionConfig = defineConfig({
       RAILWAY_SANDBOX_REGION: bindings.text("us-west2"),
       RAILWAY_SANDBOX_IDLE_TIMEOUT_MINUTES: bindings.text("120"),
       GITHUB_OAUTH_CLIENT_ID: bindings.text("Ov23li43DfrritRncWry"),
+      // GitHub logins that may start live rooms and maintain every room (comma-separated).
+      RELAY_MAINTAINERS: bindings.text("aranlucas"),
       AGENT_ROOMS: bindings.durableObject({
         worker: "relay-multiplayer-agent",
         exportName: "AgentRoom",
