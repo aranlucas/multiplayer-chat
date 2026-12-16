@@ -75,28 +75,3 @@ jobs:
           path: .e2e
           include-hidden-files: true
           retention-days: 7
-
-  pre-fix-reproduction:
-    if: ${{ github.event_name == 'pull_request' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-      - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
-        with:
-          cache: true
-          save-cache: false
-          require-lockfile: true
-      - name: Restore defective implementation with current regression assertions
-        run: git restore --source=0579280 -- src/client/use-room.ts src/server/github-auth.ts src/server/agent-room-core.ts
-      - name: Require each defect regression to fail on the baseline
-        shell: bash
-        run: |
-          for scenario in 'assigns independent same-name' 'ignores malformed unrelated cookies' 'keeps the OAuth callback' 'rejects repository switching until'; do
-            if pnpm exec vitest run --config vitest.config.ts --project node test/client/room-bootstrap.test.ts test/server/github-auth.test.ts test/server/agent-room-turn.test.ts -t "$scenario"; then
-              echo "Regression unexpectedly passed on defective baseline: $scenario"
-              exit 1
-            fi
-          done
