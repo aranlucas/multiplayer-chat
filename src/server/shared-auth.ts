@@ -1,3 +1,4 @@
+import { textOrFallback } from "../shared/text-fallback";
 import { decodeJwt } from "jose";
 import { z } from "zod";
 import { betterAuth } from "better-auth";
@@ -98,7 +99,11 @@ function createSharedAuth(env: ConfiguredSharedAuthEnv) {
     },
     // A session lasts 30 days from sign-in. Checks stay read-only, so sockets never write to D1.
     session: { expiresIn: 60 * 60 * 24 * 30, disableSessionRefresh: true },
-    advanced: { ipAddress: { ipAddressHeaders: ["cf-connecting-ip"] } },
+    advanced: {
+      // Verified previews use credentialed requests and WebSockets across sites.
+      cookies: { session_token: { attributes: { sameSite: "none", secure: true } } },
+      ipAddress: { ipAddressHeaders: ["cf-connecting-ip"] },
+    },
     plugins: [
       genericOAuth({
         config: [
@@ -107,40 +112,62 @@ function createSharedAuth(env: ConfiguredSharedAuthEnv) {
             clientId: env.AUTH_CLIENT_ID,
             clientSecret: env.AUTH_CLIENT_SECRET,
             // Clients made with Create client authenticate with HTTP Basic, and Auth enforces it.
-            tokenEndpointAuth: { method: "client_secret_basic" },
+            authentication: "basic",
             discoveryUrl: `${issuer}/.well-known/openid-configuration`,
             scopes: ["openid", "profile", "email"],
             pkce: true,
             // Skip the provider unless discovery yields an issuer and JWKS to verify ID tokens.
             requireIdTokenVerification: true,
-            // genericOAuth verifies a supplied ID token before this hook, but otherwise
-            // falls back to UserInfo. Never accept that unverified path.
-            getUserInfo(tokens) {
+            // genericOAuth verifies the ID token before invoking this hook, but
+            // also invokes it when the provider omitted the token. Fail closed.
+            async getUserInfo(tokens) {
               if (
                 !tokens.idToken ||
+                !tokens.accessToken ||
                 !["openid", "profile", "email"].every((scope) => tokens.scopes?.includes(scope))
               ) {
-                return Promise.resolve(null);
+                return null;
               }
 
-              const claims = z
-                .object({
-                  sub: z.string().min(1),
-                  name: z.string(),
-                  email: z.string().min(1),
-                  email_verified: z.boolean().optional(),
-                })
-                .safeParse(decodeJwt(tokens.idToken));
+              const { sub } = decodeJwt(tokens.idToken);
 
-              if (!claims.success) {
-                return Promise.resolve(null);
+              if (!sub) {
+                return null;
               }
 
-              return Promise.resolve({
-                ...claims.data,
-                id: claims.data.sub,
-                emailVerified: claims.data.email_verified === true,
+              const response = await fetch(`${issuer}/oauth2/userinfo`, {
+                headers: { Authorization: `Bearer ${tokens.accessToken}` },
+                redirect: "manual",
               });
+
+              if (!response.ok) {
+                return null;
+              }
+
+              const profile = z
+                .object({
+                  sub: z.literal(sub),
+                  name: z.string().nullish(),
+                  email: z.string().nullish(),
+                  email_verified: z.boolean().optional(),
+                  picture: z.string().nullish(),
+                })
+                .safeParse(await response.json());
+
+              if (!profile.success) {
+                return null;
+              }
+
+              const user = profile.data;
+
+              return {
+                id: sub,
+                sub,
+                name: textOrFallback(user.name, "Member"),
+                email: textOrFallback(user.email, `${sub}@users.sidequest.invalid`),
+                emailVerified: Boolean(user.email && user.email_verified),
+                image: user.picture ?? undefined,
+              };
             },
             disableProviderLogout: true,
             // Keep names in rooms current with the shared-auth profile.

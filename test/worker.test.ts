@@ -271,3 +271,21 @@ describe("/api/rooms/:room/local-preview", () => {
     expect(response.status).toBe(404);
   });
 });
+
+it.each(["handoffs", "handoffs/redeem", "revisions/activate"])(
+  "requires an origin and live viewer for %s",
+  async (path) => {
+    const { bindings, getByName } = roomNamespace({});
+
+    const post = (headers: Record<string, string>) =>
+      app.request(
+        "https://relay.test/api/rooms/test/" + path,
+        { method: "POST", headers, body: "{}" },
+        bindings,
+      );
+
+    expect((await post({})).status).toBe(403);
+    expect((await post({ Origin: "https://relay.test" })).status).toBe(401);
+    expect(getByName).not.toHaveBeenCalled();
+  },
+);

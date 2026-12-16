@@ -70,6 +70,7 @@ export async function resolveRelayBootstrap(): Promise<RelayBootstrap> {
     `${controlOrigin}/api/rooms/${encodeURIComponent(roomID)}/handoffs/redeem`,
     {
       method: "POST",
+      credentials: "include",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ token: handoff }),
     },

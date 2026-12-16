@@ -182,6 +182,27 @@ describe("live room admission", () => {
     }
   });
 
+  it("ignores historical maintainer flags when displaying presence", async () => {
+    const { room, database } = await liveRoom();
+
+    for (const id of ["github:maya", "sidequest:octocat"]) {
+      database.sql.exec(
+        "INSERT INTO relay_participants (id,name,role,color,last_seen) VALUES (?, 'Maya','maintainer','blue',1)",
+        id,
+      );
+    }
+
+    const snapshot = parseServerMessage(await (await visit(room, signedIn("maya"))).text());
+
+    if (snapshot.type !== "snapshot") {
+      throw new Error("Missing snapshot");
+    }
+
+    expect(snapshot.participants?.map((person) => person.role)).toEqual([
+      "contributor",
+      "contributor",
+    ]);
+  });
   it("refuses other sites' pages but admits Relay and this room's verified previews", async () => {
     const { room } = await liveRoom();
     room.revision({

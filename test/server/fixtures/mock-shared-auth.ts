@@ -16,11 +16,13 @@ const KEY_ID = "mock-signing-key";
 export interface MockUser {
   sub: string;
   name: string;
-  email: string;
+  email?: string;
 }
 
 /** Ways a test can spoil the ID token the provider returns. */
 export interface IdTokenOverrides {
+  userInfoSub?: string;
+  noEmail?: boolean;
   missingToken?: boolean;
   scope?: string;
   iss?: string;
@@ -96,9 +98,7 @@ export function createMockSharedAuth(issuer = MOCK_ISSUER, algorithm = "RS256") 
     const nonce = overrides.nonce === undefined ? grant.nonce : overrides.nonce;
 
     return new SignJWT({
-      name: grant.user.name,
-      email: grant.user.email,
-      email_verified: true,
+      auth_time: now - 60,
       nonce: nonce ?? undefined,
     })
       .setProtectedHeader({ alg: algorithm, kid: KEY_ID })
@@ -124,7 +124,7 @@ export function createMockSharedAuth(issuer = MOCK_ISSUER, algorithm = "RS256") 
     grants.delete(code);
 
     if (
-      form.get("client_secret") ||
+      form.has("client_secret") ||
       form.get("grant_type") !== "authorization_code" ||
       !grant ||
       form.get("redirect_uri") !== grant.redirectURI ||
@@ -134,7 +134,11 @@ export function createMockSharedAuth(issuer = MOCK_ISSUER, algorithm = "RS256") 
     }
 
     const accessToken = crypto.randomUUID();
-    accessTokens.set(accessToken, grant.user);
+    accessTokens.set(accessToken, {
+      ...grant.user,
+      sub: grant.overrides.userInfoSub ?? grant.user.sub,
+      email: grant.overrides.noEmail ? undefined : grant.user.email,
+    });
 
     return Response.json({
       access_token: accessToken,
@@ -219,7 +223,8 @@ export function createMockSharedAuth(issuer = MOCK_ISSUER, algorithm = "RS256") 
         url.searchParams.get("client_id") !== MOCK_CLIENT_ID ||
         url.searchParams.get("response_type") !== "code" ||
         url.searchParams.get("code_challenge_method") !== "S256" ||
-        !redirectURI ||
+        redirectURI !== "https://relay.example/api/auth/callback/sidequest" ||
+        !validWebRedirect(redirectURI) ||
         !state ||
         !nonce ||
         !codeChallenge
@@ -262,4 +267,16 @@ async function s256(verifier: string): Promise<string> {
     .replaceAll("+", "-")
     .replaceAll("/", "_")
     .replace(/=+$/, "");
+}
+
+export function validWebRedirect(uri: string) {
+  const url = new URL(uri);
+
+  return (
+    url.protocol === "https:" &&
+    !["localhost", "[::1]"].includes(url.hostname) &&
+    !url.hostname.endsWith(".localhost") &&
+    !url.hostname.startsWith("127.") &&
+    !url.hash
+  );
 }

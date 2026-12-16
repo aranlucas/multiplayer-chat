@@ -22,7 +22,7 @@ RAILWAY_SANDBOX_REGION=us-west2
 RAILWAY_SANDBOX_IDLE_TIMEOUT_MINUTES=120
 
 # For live rooms, remove RELAY_SIMULATION_GUEST_ROLE and configure local D1 (README).
-# BETTER_AUTH_URL=https://relay-multiplayer-agent.localhost
+# BETTER_AUTH_URL=<registered non-loopback HTTPS origin>
 # AUTH_CLIENT_ID=
 # AUTH_CLIENT_SECRET=
 # BETTER_AUTH_SECRET=

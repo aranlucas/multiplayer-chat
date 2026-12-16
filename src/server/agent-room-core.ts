@@ -122,7 +122,7 @@ type CreateHandoffInput = {
 
 type HandoffTicket = { url: string; expiresAt: number };
 
-type RedeemHandoffInput = { token: string; targetOrigin: string };
+type RedeemHandoffInput = { sub?: string; token: string; targetOrigin: string };
 
 type RedeemedHandoff = {
   participant: HandoffParticipant;
@@ -682,6 +682,7 @@ export class AgentRoomCore {
       revision.id,
       target.origin,
       JSON.stringify({
+        sub: input.sub,
         participant: {
           ...input.participant,
           role: participantRole(input.sub, this.env),
@@ -697,7 +698,7 @@ export class AgentRoomCore {
     return { url: target.toString(), expiresAt };
   }
 
-  async redeemHandoff(input: RedeemHandoffInput): Promise<RedeemedHandoff> {
+  async redeemHandoff(input: RedeemHandoffInput): Promise<RedeemedHandoff | null> {
     if (!/^[a-f0-9]{64}$/i.test(input.token)) {
       throw new Error("Invalid room handoff ticket");
     }
@@ -718,6 +719,18 @@ export class AgentRoomCore {
       throw new Error("Room handoff ticket was issued for another preview");
     }
 
+    const stored = z
+      .object({
+        sub: z.string().optional(),
+        participant: handoffParticipantSchema,
+        clientState: handoffClientStateSchema.optional(),
+      })
+      .parse(JSON.parse(handoff.participant_json));
+
+    if (stored.sub !== input.sub) {
+      return null;
+    }
+
     const now = Date.now();
     this.ctx.storage.sql.exec(
       "UPDATE relay_handoffs SET used_at = ? WHERE token_hash = ? AND used_at IS NULL",
@@ -731,15 +744,8 @@ export class AgentRoomCore {
     );
     this.broadcast({ type: "room", room: this.getRoom() });
 
-    const stored = z
-      .object({
-        participant: handoffParticipantSchema,
-        clientState: handoffClientStateSchema.optional(),
-      })
-      .parse(JSON.parse(handoff.participant_json));
-
     return {
-      participant: stored.participant,
+      participant: { ...stored.participant, role: participantRole(input.sub, this.env) },
       clientState: stored.clientState,
       roomID: this.roomID,
     };
@@ -1855,7 +1861,11 @@ export class AgentRoomCore {
       .map((row) => ({
         id: row.id,
         name: row.name,
-        role: row.role,
+        role: row.id.startsWith("sidequest:")
+          ? participantRole(row.id.slice("sidequest:".length), this.env)
+          : row.id.startsWith("guest:")
+            ? participantRole(undefined, this.env)
+            : "contributor",
         color: row.color,
         lastSeen: row.last_seen,
         online: onlineIDs.has(row.id),

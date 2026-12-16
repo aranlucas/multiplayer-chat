@@ -53,6 +53,7 @@ describe("preview handoff", () => {
     await waitFor(() => expect(fetcher).toHaveBeenCalledOnce());
     rerender({ ...options, revision: { ...revision, activatedAt: 2 } });
     const init = fetcher.mock.calls[0][1];
+    expect(init?.credentials).toBe("include");
     expect(init?.signal?.aborted).toBe(false);
     expect(result.current.transitioning).toBe(true);
     expect(JSON.parse(z.string().parse(init?.body))).toEqual({

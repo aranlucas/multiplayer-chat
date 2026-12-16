@@ -27,12 +27,14 @@ import {
   railwaySandboxConfigured,
   rejectedSocket,
   roomCreation,
+  roomMode,
   sameHost,
 } from "./server/room-access";
 import { secretsEqual } from "./server/secret-compare";
 
 interface AppBindings {
   Bindings: WorkerEnv;
+  Variables: { handoffSub: string | undefined };
 }
 
 // A publication names the workspace revision the maintainer reviewed, so nothing newer is pushed.
@@ -45,7 +47,6 @@ const pullRequestInputSchema = z.object({
 // Roles are never accepted from the client; the room derives them from the Relay session.
 const handoffInputSchema = z.object({
   participant: z.object({ id: z.string(), name: z.string() }).optional(),
-  currentOrigin: z.string().optional(),
   clientState: handoffClientStateSchema.optional(),
 });
 
@@ -57,7 +58,6 @@ interface RedeemHandoffInput {
 
 interface ActivateRevisionInput {
   revisionID?: string;
-  currentOrigin?: string;
 }
 
 interface LocalPreviewInput {
@@ -285,16 +285,37 @@ app.post("/api/rooms/:room/pull-requests", async (context) => {
   }
 });
 
+app.on(
+  "POST",
+  [
+    "/api/rooms/:room/handoffs",
+    "/api/rooms/:room/handoffs/redeem",
+    "/api/rooms/:room/revisions/activate",
+  ],
+  async (context, next) => {
+    const roomID = safeRoomID(context.req.param("room"));
+
+    if (!(await handoffOriginAllowed(context.req.raw, roomID, context.env))) {
+      return context.json({ error: FOREIGN_ORIGIN }, 403);
+    }
+
+    const viewer = await readSignedInViewer(context.req.raw, context.env);
+
+    if (roomMode(context.env, roomID).restricted && !viewer) {
+      return handoffCors(context.req.raw, context.json({ error: "Sign in with Sidequest" }, 401));
+    }
+
+    context.set("handoffSub", viewer?.sub);
+    await next();
+  },
+);
+
 app.options("/api/rooms/:room/handoffs", (context) =>
   handoffPreflight(context.req.raw, context.req.param("room"), context.env),
 );
 
 app.post("/api/rooms/:room/handoffs", async (context) => {
   const roomID = safeRoomID(context.req.param("room"));
-
-  if (!(await handoffOriginAllowed(context.req.raw, roomID, context.env))) {
-    return context.json({ error: FOREIGN_ORIGIN }, 403);
-  }
 
   try {
     const input = handoffInputSchema.parse(await context.req.json());
@@ -309,17 +330,14 @@ app.post("/api/rooms/:room/handoffs", async (context) => {
       return handoffCors(context.req.raw, context.json({ error: "Room not found" }, 404));
     }
 
-    const viewer = await readSignedInViewer(context.req.raw, context.env);
-
     const handoff = await stub.createHandoff({
       participant: {
         id: input.participant.id,
         name: safeParticipantName(input.participant.name),
       },
-      sub: viewer?.sub,
+      sub: context.get("handoffSub"),
       clientState: input.clientState,
-      currentOrigin:
-        input.currentOrigin ?? context.req.header("Origin") ?? new URL(context.req.url).origin,
+      currentOrigin: context.req.header("Origin") ?? new URL(context.req.url).origin,
       controlOrigin: new URL(context.req.url).origin,
     });
 
@@ -336,10 +354,6 @@ app.options("/api/rooms/:room/handoffs/redeem", (context) =>
 app.post("/api/rooms/:room/handoffs/redeem", async (context) => {
   const roomID = safeRoomID(context.req.param("room"));
 
-  if (!(await handoffOriginAllowed(context.req.raw, roomID, context.env))) {
-    return context.json({ error: FOREIGN_ORIGIN }, 403);
-  }
-
   try {
     const input = await context.req.json<RedeemHandoffInput>();
 
@@ -355,8 +369,16 @@ app.post("/api/rooms/:room/handoffs/redeem", async (context) => {
 
     const result = await stub.redeemHandoff({
       token: input.token,
+      sub: context.get("handoffSub"),
       targetOrigin: context.req.header("Origin") ?? new URL(context.req.url).origin,
     });
+
+    if (!result) {
+      return handoffCors(
+        context.req.raw,
+        context.json({ error: "Handoff belongs to another participant" }, 403),
+      );
+    }
 
     return handoffCors(context.req.raw, context.json(result));
   } catch (error) {
@@ -370,10 +392,6 @@ app.options("/api/rooms/:room/revisions/activate", (context) =>
 
 app.post("/api/rooms/:room/revisions/activate", async (context) => {
   const roomID = safeRoomID(context.req.param("room"));
-
-  if (!(await handoffOriginAllowed(context.req.raw, roomID, context.env))) {
-    return context.json({ error: FOREIGN_ORIGIN }, 403);
-  }
 
   try {
     const input = await context.req.json<ActivateRevisionInput>();
@@ -390,8 +408,7 @@ app.post("/api/rooms/:room/revisions/activate", async (context) => {
 
     const revision = await stub.activateRevision({
       revisionID: input.revisionID,
-      currentOrigin:
-        input.currentOrigin ?? context.req.header("Origin") ?? new URL(context.req.url).origin,
+      currentOrigin: context.req.header("Origin") ?? new URL(context.req.url).origin,
     });
 
     return handoffCors(context.req.raw, context.json({ revision }));
@@ -518,7 +535,14 @@ function localHostname(hostname: string): boolean {
 function handoffOriginAllowed(request: Request, roomID: string, env: WorkerEnv): Promise<boolean> {
   const origin = request.headers.get("Origin");
 
-  if (!origin || sameHost(origin, request.url)) {
+  if (!origin || origin === "null") {
+    return Promise.resolve(false);
+  }
+
+  if (
+    origin === new URL(request.url).origin ||
+    (localHostname(new URL(request.url).hostname) && sameHost(origin, request.url))
+  ) {
     return Promise.resolve(true);
   }
 
@@ -540,6 +564,7 @@ function handoffCors(request: Request, response: Response): Response {
 
   const headers = new Headers(response.headers);
   headers.set("Access-Control-Allow-Origin", origin);
+  headers.set("Access-Control-Allow-Credentials", "true");
   headers.set("Access-Control-Allow-Methods", "POST, OPTIONS");
   headers.set("Access-Control-Allow-Headers", "Content-Type");
   headers.set("Vary", "Origin");

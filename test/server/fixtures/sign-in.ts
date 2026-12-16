@@ -4,14 +4,14 @@ import { provider } from "./room-worker";
 import type { IdTokenOverrides } from "./mock-shared-auth";
 
 export async function sessionCookie(sub: string, overrides: IdTokenOverrides = {}) {
-  const start = await exports.default.fetch("http://localhost/api/auth/start?return=/r/test", {
+  const start = await exports.default.fetch("https://relay.example/api/auth/start?return=/r/test", {
     redirect: "manual",
   });
 
   expect(start.status).toBe(302);
   const url = start.headers.get("location") ?? "";
   expect(provider.inspect(url)).toMatchObject({
-    redirectURI: "http://localhost/api/auth/callback/sidequest",
+    redirectURI: "https://relay.example/api/auth/callback/sidequest",
     scope: ["openid", "profile", "email"],
     codeChallengeMethod: "S256",
   });
@@ -26,6 +26,12 @@ export async function sessionCookie(sub: string, overrides: IdTokenOverrides = {
     headers: { Cookie: cookies(start) },
     redirect: "manual",
   });
+
+  const session = result.headers.getSetCookie().find((cookie) => cookie.includes("session_token="));
+
+  if (session && !/SameSite=None/i.test(session)) {
+    throw new Error("Session unavailable to verified previews");
+  }
 
   return cookies(result);
 }

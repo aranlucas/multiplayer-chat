@@ -20,6 +20,17 @@ globalThis.fetch = async (input, init) => {
   return localFetch(input, init);
 };
 
-export { AgentRoom } from "@/server/agent-room";
+import { AgentRoom as RelayRoom } from "@/server/agent-room";
+import type { WorkerEnv } from "@/server/opencode";
+
+// Isolate test-only binding changes to one room with already connected sockets.
+export class AgentRoom extends RelayRoom {
+  constructor(ctx: DurableObjectState, bindings: WorkerEnv) {
+    super(ctx, { ...bindings });
+  }
+  removeOwner() {
+    this.env.RELAY_MAINTAINER_SUBS = "first";
+  }
+}
 
 export { default } from "@/http-app";

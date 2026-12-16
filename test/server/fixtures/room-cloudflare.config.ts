@@ -21,7 +21,7 @@ export default defineConfig({
       AUTH_CLIENT_ID: bindings.text("relay-test-client"),
       AUTH_CLIENT_SECRET: bindings.text("relay-test-client-secret"),
       BETTER_AUTH_SECRET: bindings.text("synthetic-better-auth-secret-for-regression-tests"),
-      BETTER_AUTH_URL: bindings.text("http://localhost"),
+      BETTER_AUTH_URL: bindings.text("https://relay.example"),
       RELAY_MAINTAINER_SUBS: bindings.text("first,owner"),
       // Synthetic GitHub OAuth settings for the pull-request publishing connection.
       GITHUB_OAUTH_CLIENT_ID: bindings.text("synthetic-client"),

@@ -41,6 +41,10 @@ function enterHandoff(participant: typeof alice, draft: string) {
 
 it("persists transferred client state on the destination before a reload", async () => {
   const result = await enterHandoff(alice, "Alice's unsent native Preview draft");
+  expect(fetch).toHaveBeenCalledWith(
+    expect.stringContaining("/handoffs/redeem"),
+    expect.objectContaining({ credentials: "include" }),
+  );
   expect(result.resumeState?.draft).toBe("Alice's unsent native Preview draft");
   expect(window.location.hash).toBe("");
   expect(sessionStorage.getItem(draftStorageKey(result.controlOrigin, roomID, alice.id))).toBe(
