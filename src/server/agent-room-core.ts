@@ -1,3 +1,5 @@
+import { RoomBroadcasts } from "./room-broadcasts";
+import { recordStreamPart } from "./stream-history";
 import { validatePreviewURL, verifyPreview } from "./preview-readiness";
 import { cloudflarePreviewLookup } from "./cloudflare-preview";
 import {
@@ -409,7 +411,7 @@ export class AgentRoomCore {
   }
 
   private prepareWorkspace() {
-    if (this.getRoom().workspaceStatus !== "ready") {
+    if (!this.sandbox.configured && this.getRoom().workspaceStatus !== "ready") {
       this.ctx.waitUntil(
         this.workspace
           .ensureReady()
@@ -1103,7 +1105,7 @@ export class AgentRoomCore {
         this.repositoryConfiguration ||
         this.activeTurnInvocations > 0 ||
         this.pullRequestPublication ||
-        this.getRoom().workspaceStatus === "cloning"
+        this.workspace.isPreparing
       ) {
         throw new Error("Wait for active workspace operations before changing the repository");
       }
@@ -1627,7 +1629,8 @@ export class AgentRoomCore {
 
     if (event.type === "session") {
       this.ctx.storage.sql.exec(
-        "UPDATE relay_room SET opencode_session_id = ? WHERE singleton = 1",
+        "UPDATE relay_room SET opencode_event_cursor = CASE WHEN opencode_session_id = ? THEN opencode_event_cursor END, opencode_session_id = ? WHERE singleton = 1",
+        event.sessionID,
         event.sessionID,
       );
 
@@ -1636,13 +1639,6 @@ export class AgentRoomCore {
 
     if (event.type !== "opencode") {
       return;
-    }
-
-    if (event.cursor) {
-      this.ctx.storage.sql.exec(
-        "UPDATE relay_room SET opencode_event_cursor = ? WHERE singleton = 1",
-        event.cursor,
-      );
     }
 
     const eventRecord = normalizeNativeEvent(unwrapNativeEvent(event.event));
@@ -1658,16 +1654,27 @@ export class AgentRoomCore {
     this.captureOpenCodePermission(eventRecord, data);
     this.captureSessionTitle(eventRecord);
 
-    const timelineEvent = this.insertEvent({
+    const part = recordStreamPart(this.ctx.storage.sql, eventRecord);
+
+    const frame: Omit<TimelineEvent, "seq"> = {
       id:
         eventIdentity.id ??
         (event.cursor ? `opencode:${this.roomID}:${event.cursor}` : crypto.randomUUID()),
       kind: "opencode",
       createdAt: eventIdentity.created ?? Date.now(),
       payload: { type: "raw", event: eventRecord },
-    });
+    };
 
-    this.broadcast({ type: "event", event: timelineEvent });
+    const seq = part?.seq ?? this.insertEvent({ ...frame, id: part?.id ?? frame.id }).seq;
+
+    if (event.cursor) {
+      this.ctx.storage.sql.exec(
+        "UPDATE relay_room SET opencode_event_cursor = ? WHERE singleton = 1",
+        event.cursor,
+      );
+    }
+
+    this.broadcast({ type: "event", event: { ...frame, seq } }, part?.delta);
   }
 
   protected openCodeCursor(): string | undefined {
@@ -2021,6 +2028,10 @@ export class AgentRoomCore {
       branch: row.branch,
       commitSHA: row.commit_sha ?? undefined,
       workspaceStatus: row.workspace_status,
+      workspaceDeferred:
+        row.workspace_status === "cloning" &&
+        this.sandbox.configured &&
+        !this.workspace.isPreparing,
       workspaceError: row.workspace_error ?? undefined,
       agentStatus: row.agent_status,
       model: row.opencode_model ?? this.env.OPENCODE_MODEL,
@@ -2211,10 +2222,9 @@ export class AgentRoomCore {
     return Boolean(active) && participantRole(sub, this.env) === attachment.participant.role;
   }
 
-  // Coalesce bursts while a D1 check is in flight and deliver the messages in order.
-  private readonly pendingBroadcasts = new WeakMap<RoomSocket, string[]>();
+  private readonly broadcasts = new RoomBroadcasts();
 
-  protected broadcast(message: ServerMessage) {
+  protected broadcast(message: ServerMessage, batchStream = false) {
     const serialized = JSON.stringify(message);
 
     for (const socket of this.ctx.getWebSockets()) {
@@ -2231,41 +2241,16 @@ export class AgentRoomCore {
           continue;
         }
 
-        const pending = this.pendingBroadcasts.get(socket);
+        const flush = this.broadcasts.enqueue(socket, serialized, batchStream, () =>
+          this.activeSession(attachment),
+        );
 
-        if (pending) {
-          pending.push(serialized);
-          continue;
+        if (flush) {
+          this.ctx.waitUntil(flush);
         }
-
-        const queue = [serialized];
-        this.pendingBroadcasts.set(socket, queue);
-        this.ctx.waitUntil(this.flushBroadcasts(socket, attachment, queue));
       } catch {
         // The hibernation API owns cleanup for closed sockets.
       }
-    }
-  }
-
-  private async flushBroadcasts(
-    socket: RoomSocket,
-    attachment: z.infer<typeof socketAttachmentSchema>,
-    queue: string[],
-  ) {
-    try {
-      if (!(await this.activeSession(attachment))) {
-        socket.close(4000, "Rejoin the room");
-
-        return;
-      }
-
-      for (const item of queue) {
-        socket.send(item);
-      }
-    } catch {
-      socket.close(4000, "Rejoin the room");
-    } finally {
-      this.pendingBroadcasts.delete(socket);
     }
   }
 

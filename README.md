@@ -36,6 +36,8 @@ The Vite + Cloudflare plugin starts the local Worker and UI. The example variabl
 
 To use the live OpenCode path, set `OPENCODE_MODE=live` and provide the matching provider key (`OPENROUTER_API_KEY`, `OPENCODE_ZEN_API_KEY`, or `CLOUDFLARE_API_TOKEN`), a Railway token/API token, and `RAILWAY_ENVIRONMENT_ID`. `OPENCODE_MODEL` and `OPENCODE_MODEL_ALLOWLIST` select the permitted model IDs. Live mode and simulation with Railway require shared sign-in.
 
+Opening a room does not start a Railway sandbox. The first workspace operation starts it. New sandboxes sleep after 10 idle minutes when the destruction timeout is longer than 10 minutes. Sleep preserves files but stops processes, so restart any background servers after waking. `RAILWAY_SANDBOX_IDLE_TIMEOUT_MINUTES` controls destruction (120 minutes by default).
+
 ### Sidequest sign-in
 
 Public GitHub sign-in is gone. Every live participant needs a shared account. In the shared Auth checkout, an operator sets `D1_ACCOUNT_ID`, `D1_DATABASE_ID`, and `D1_API_TOKEN` for Auth and runs `pnpm run create-user member@example.test "Member"` per new user. Save the generated password securely. Use the shared user ID (`sub`) for each maintainer, including any former room creator who should retain control. Historical creator and participant IDs remain attribution only. Existing rooms, drafts and deployments need no conversion.

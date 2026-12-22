@@ -1,3 +1,4 @@
+import { streamEventID } from "../shared/stream-event";
 import { z } from "zod";
 import { jsonRecord, jsonValueSchema, type JsonRecord, type JsonValue } from "../shared/json-value";
 import { textValue } from "../shared/text-value";
@@ -202,7 +203,7 @@ function mergeStream(
   streaming: boolean,
   replace = false,
 ) {
-  const key = streamKey(type, data);
+  const key = streamEventID(type, data);
   const index = streams.get(key);
 
   if (index === undefined) {
@@ -246,7 +247,7 @@ function streamEvent(
 
   return {
     ...source,
-    id: `stream:${key}`,
+    id: key,
     payload: {
       type: "raw",
       event: {
@@ -256,10 +257,6 @@ function streamEvent(
       },
     },
   };
-}
-
-function streamKey(type: string, data: JsonRecord): string {
-  return [type, data.sessionID, data.assistantMessageID, data.ordinal ?? 0].map(String).join(":");
 }
 
 function rawEvent(event: TimelineEvent): JsonRecord | undefined {

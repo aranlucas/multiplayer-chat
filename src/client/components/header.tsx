@@ -441,7 +441,7 @@ function roomStatus(connection: HeaderProps["connection"], room?: RoomInfo) {
     return "Reconnecting";
   }
 
-  if (room?.workspaceStatus === "cloning") {
+  if (room?.workspaceStatus === "cloning" && !room.workspaceDeferred) {
     return "Cloning repository";
   }
 

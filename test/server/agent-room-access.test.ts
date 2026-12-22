@@ -315,6 +315,25 @@ describe("live room capabilities", () => {
 });
 
 describe("room creation", () => {
+  it("defers Railway across joins and allows choosing the repository before the first prompt", async () => {
+    const { room } = await liveRoom();
+    await room.initialize("room-1");
+    expect(ensureReady).not.toHaveBeenCalled();
+    expect(room.info().workspaceDeferred).toBe(true);
+
+    const configure = vi
+      .spyOn(RepositoryWorkspace.prototype, "configure")
+      .mockResolvedValue(workspace);
+
+    const owner = connected(maintainer);
+    await send(room, owner.socket, {
+      type: "room.configure",
+      repository: "owner/repo",
+      branch: "main",
+    });
+    expect(configure).toHaveBeenCalledWith("owner/repo", "main");
+  });
+
   it("does not create a room, workspace or sandbox for an unknown link", async () => {
     const { room, database } = openRoom("session-guessed");
 
