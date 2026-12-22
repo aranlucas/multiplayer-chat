@@ -100,6 +100,7 @@ export function migrateRoomSchema(sql: RoomSql) {
   ensureColumn(sql, "relay_room", "workspace_status", "TEXT NOT NULL DEFAULT 'cloning'");
   ensureColumn(sql, "relay_room", "workspace_error", "TEXT");
   ensureColumn(sql, "relay_room", "railway_sandbox_id", "TEXT");
+  ensureColumn(sql, "relay_room", "workspace_restore_pending", "INTEGER NOT NULL DEFAULT 0");
   ensureColumn(sql, "relay_room", "opencode_event_cursor", "TEXT");
   ensureColumn(sql, "relay_room", "opencode_model", "TEXT");
   ensureColumn(sql, "relay_room", "agent_turn_generation", "INTEGER NOT NULL DEFAULT 0");

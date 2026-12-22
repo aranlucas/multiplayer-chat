@@ -37,7 +37,8 @@ type CommandFailure = { stdout: string; stderr: string; exitCode: number | null 
 type WorkspaceEnv = RailwaySandboxEnv;
 
 interface WorkspaceRow {
-  [key: string]: string | null;
+  [key: string]: string | number | null;
+  workspace_restore_pending: number;
   room_id: string;
   repository: string;
   branch: string;
@@ -68,6 +69,10 @@ export class RepositoryWorkspace {
     sandbox?: RailwayRoomSandbox,
   ) {
     this.sandbox = sandbox ?? new RailwayRoomSandbox(storage, env);
+  }
+
+  get isPreparing() {
+    return this.preparing !== undefined;
   }
 
   async ensureReady(): Promise<WorkspaceInfo> {
@@ -239,13 +244,18 @@ export class RepositoryWorkspace {
 
       const expectedRemote = `https://github.com/${repository}.git`;
 
-      if (
-        !current?.success ||
-        remote?.stdout.trim().replace(/\.git$/, "") !== expectedRemote.replace(/\.git$/, "")
-      ) {
+      const needsClone =
+        !current.success ||
+        remote?.stdout.trim().replace(/\.git$/, "") !== expectedRemote.replace(/\.git$/, "");
+
+      if (needsClone) {
         await this.sandbox.exec(`rm -rf ${WORKSPACE_DIRECTORY}`, {
           timeout: 30_000,
         });
+
+        this.storage.sql.exec(
+          "UPDATE relay_room SET workspace_restore_pending = 1 WHERE singleton = 1",
+        );
 
         const clone = await this.sandbox.exec(
           `git clone --depth 1 --branch ${shellQuote(branch)} -- ${shellQuote(expectedRemote)} ${shellQuote(WORKSPACE_DIRECTORY)}`,
@@ -279,9 +289,14 @@ export class RepositoryWorkspace {
       }
 
       const commitSHA = resolved.stdout.trim();
-      await this.applyStoredChanges();
+
+      // An existing checkout can have edits newer than the last tool checkpoint.
+      if (this.room().workspace_restore_pending || !row.commit_sha) {
+        await this.applyStoredChanges();
+      }
+
       this.storage.sql.exec(
-        "UPDATE relay_room SET commit_sha = ?, workspace_status = 'ready', workspace_error = NULL WHERE singleton = 1",
+        "UPDATE relay_room SET commit_sha = ?, workspace_status = 'ready', workspace_error = NULL, workspace_restore_pending = 0 WHERE singleton = 1",
         commitSHA,
       );
 

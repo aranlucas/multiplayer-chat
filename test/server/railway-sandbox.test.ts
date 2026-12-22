@@ -34,6 +34,37 @@ const successfulResult: ExecResult = {
 };
 
 describe("RailwayRoomSandbox.exec", () => {
+  it("shares cold starts and reconnects to a sleeping disk without replacing it", async () => {
+    const database = sqliteStorage();
+    databases.push(database);
+    database.sql.exec(
+      "CREATE TABLE relay_room (singleton INTEGER PRIMARY KEY, railway_sandbox_id TEXT, workspace_restore_pending INTEGER); INSERT INTO relay_room VALUES (1, NULL, 0);",
+    );
+    const sandbox = fakeSandbox(fakeExecHandle(successfulResult, "session"));
+
+    const factory = {
+      create: vi.fn().mockResolvedValue(sandbox),
+      connect: vi.fn().mockResolvedValue(sandbox),
+    };
+
+    const room = () =>
+      new RailwayRoomSandbox(
+        database,
+        { RAILWAY_TOKEN: "fake", RAILWAY_ENVIRONMENT_ID: "fake" },
+        factory,
+      );
+
+    const first = room();
+    await Promise.all([first.get(), first.get()]);
+    expect(factory.create).toHaveBeenCalledWith(
+      expect.objectContaining({ sleepAfterIdleMinutes: 10, destroyAfterIdleMinutes: 120 }),
+    );
+    sandbox.status = "SLEEPING";
+    await expect(room().exec("ls")).resolves.toMatchObject({ stdout: "README.md\n" });
+    expect(factory.create).toHaveBeenCalledOnce();
+    expect(factory.connect).toHaveBeenCalledWith(sandbox.id, expect.anything());
+  });
+
   it("reattaches an interrupted command without running it twice", async () => {
     const interrupted = execInterrupted({
       stdout: "partial ",
@@ -196,7 +227,7 @@ function execInterrupted({
 function railwayRoomSandbox(sandbox: SandboxConnection): RailwayRoomSandbox {
   const database = sqliteStorage();
   database.sql.exec(
-    "CREATE TABLE relay_room (singleton INTEGER PRIMARY KEY, railway_sandbox_id TEXT); INSERT INTO relay_room VALUES (1, NULL);",
+    "CREATE TABLE relay_room (singleton INTEGER PRIMARY KEY, railway_sandbox_id TEXT, workspace_restore_pending INTEGER); INSERT INTO relay_room VALUES (1, NULL, 0);",
   );
   databases.push(database);
   const storage = { sql: database.sql };

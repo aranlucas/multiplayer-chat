@@ -52,6 +52,11 @@ export interface OpenCodeHost {
     create(this: void, ...args: Parameters<NativeSessions["create"]>): Promise<RunnerSession>;
     get(this: void, ...args: Parameters<NativeSessions["get"]>): Promise<RunnerSession>;
     prompt(this: void, ...args: Parameters<NativeSessions["prompt"]>): Promise<void>;
+    log(
+      sessionID: string,
+      after: number | undefined,
+      signal: AbortSignal,
+    ): AsyncIterable<JsonRecord>;
     wait(this: void, ...args: Parameters<NativeSessions["wait"]>): Promise<void>;
     interrupt(this: void, ...args: Parameters<NativeSessions["interrupt"]>): Promise<void>;
     switchModel(this: void, ...args: Parameters<NativeSessions["switchModel"]>): Promise<void>;
@@ -83,6 +88,8 @@ export function openCodeHost(host: OpenCodeWorkerd.Interface): OpenCodeHost {
       prompt: async (...args) => {
         await host.sessions.prompt(...args);
       },
+      log: (sessionID, after, signal) =>
+        decodeNativeEvents(host.sessions.log({ sessionID, after, follow: false }, { signal })),
       wait: async (...args) => {
         await host.sessions.wait(...args);
       },
@@ -148,7 +155,7 @@ export class EmbeddedOpenCodeRunner {
     const timeoutMs = request.timeoutMs ?? 3_600_000;
     const deadline = AbortSignal.timeout(timeoutMs);
     const executionSignal = AbortSignal.any([deadline, streamFailure.signal]);
-    let cursor = request.after;
+    let cursor = session.id === request.sessionID ? request.after : undefined;
     let observedStatus: EmbeddedTurnResult["status"] | undefined;
     let deferredProviderError: Error | undefined;
     let eventError: unknown;
@@ -236,6 +243,32 @@ export class EmbeddedOpenCodeRunner {
     } finally {
       controller.abort();
       await eventTask;
+    }
+
+    // wait() may finish before the SSE consumer receives the final flush. Once the
+    // consumer has stopped, replay the durable tail without racing live deliveries.
+    if (!executionError && !eventError && request.isRunning?.() !== false) {
+      try {
+        const after = cursor === undefined ? undefined : Number(cursor);
+
+        for await (const record of opencode.sessions.log(session.id, after, deadline)) {
+          const next = eventCursor(record);
+
+          if (
+            !next ||
+            eventSessionID(record) !== session.id ||
+            (cursor && Number(next) <= Number(cursor))
+          ) {
+            continue;
+          }
+
+          await onEvent?.({ type: "opencode", cursor: next, event: record });
+          observedStatus = terminalStatus(record) ?? observedStatus;
+          cursor = next;
+        }
+      } catch (error) {
+        eventError = error;
+      }
     }
 
     const turnError = deferredProviderError ?? eventError ?? executionError;

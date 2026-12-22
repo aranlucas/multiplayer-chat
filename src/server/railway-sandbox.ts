@@ -54,7 +54,8 @@ interface RailwaySandboxFactory {
 }
 
 type SandboxCreateSettings = {
-  idleTimeoutMinutes: number;
+  destroyAfterIdleMinutes: number;
+  sleepAfterIdleMinutes?: number;
   region?: string;
 };
 
@@ -244,7 +245,7 @@ export class RailwayRoomSandbox {
       throw new Error(error);
     }
 
-    if (this.current?.status === "RUNNING") {
+    if (this.current?.status === "RUNNING" || this.current?.status === "SLEEPING") {
       return this.current;
     }
 
@@ -264,7 +265,7 @@ export class RailwayRoomSandbox {
       try {
         const sandbox = await this.sandboxFactory.connect(id, clientOptions(this.env));
 
-        if (sandbox.status === "RUNNING") {
+        if (sandbox.status === "RUNNING" || sandbox.status === "SLEEPING") {
           return sandbox;
         }
       } catch (error) {
@@ -297,7 +298,10 @@ export class RailwayRoomSandbox {
   }
 
   private setSandboxID(id: string | null) {
-    this.storage.sql.exec("UPDATE relay_room SET railway_sandbox_id = ? WHERE singleton = 1", id);
+    this.storage.sql.exec(
+      "UPDATE relay_room SET railway_sandbox_id = ?, workspace_restore_pending = 1 WHERE singleton = 1",
+      id,
+    );
   }
 }
 
@@ -317,8 +321,12 @@ const railwayFetch: typeof fetch = (input, init) => fetch(input, init);
 function createOptions(env: RailwaySandboxEnv) {
   const options: ReturnType<typeof clientOptions> & SandboxCreateSettings = {
     ...clientOptions(env),
-    idleTimeoutMinutes: idleTimeoutMinutes(env.RAILWAY_SANDBOX_IDLE_TIMEOUT_MINUTES),
+    destroyAfterIdleMinutes: idleTimeoutMinutes(env.RAILWAY_SANDBOX_IDLE_TIMEOUT_MINUTES),
   };
+
+  if (options.destroyAfterIdleMinutes > 10) {
+    options.sleepAfterIdleMinutes = 10;
+  }
 
   const region = env.RAILWAY_SANDBOX_REGION?.trim();
 

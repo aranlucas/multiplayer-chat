@@ -39,6 +39,77 @@ describe("eventSessionID", () => {
 });
 
 describe("EmbeddedOpenCodeRunner.turn", () => {
+  it("recovers the final text after wait wins the race with the subscription", async () => {
+    const end = {
+      type: "session.text.ended",
+      durable: { seq: 8 },
+      data: { sessionID: "session-1", text: "Complete." },
+    };
+
+    const host = hostFixture({
+      sessions: {
+        log: async function* () {
+          yield { ...end, durable: { seq: 7 } };
+          await Promise.resolve();
+          yield end;
+        },
+      },
+    });
+
+    const runner = new EmbeddedOpenCodeRunner(
+      Promise.resolve(host),
+      { ensureReady: vi.fn(), syncSandboxChanges: vi.fn().mockResolvedValue([]) },
+      { killActive: vi.fn() },
+    );
+
+    const events = vi.fn();
+
+    const result = await runner.turn(
+      {
+        roomID: "r",
+        sessionID: "session-1",
+        after: "7",
+        prompt: "hello",
+        delivery: "steer",
+        model: "openrouter/model",
+      },
+      events,
+    );
+
+    expect(result.cursor).toBe("8");
+    expect(events).toHaveBeenCalledWith({ type: "opencode", event: end, cursor: "8" });
+    expect(events).not.toHaveBeenCalledWith(expect.objectContaining({ cursor: "7" }));
+  });
+
+  it("checkpoints workspace changes even when the final log cannot be read", async () => {
+    const failure = new Error("Session log unavailable");
+    const changes = [{ path: "index.ts", content: "saved" }];
+
+    const host = hostFixture({
+      sessions: {
+        log() {
+          throw failure;
+        },
+      },
+    });
+
+    const runner = new EmbeddedOpenCodeRunner(
+      Promise.resolve(host),
+      { ensureReady: vi.fn(), syncSandboxChanges: vi.fn().mockResolvedValue(changes) },
+      { killActive: vi.fn() },
+    );
+
+    const events = vi.fn();
+
+    await expect(
+      runner.turn(
+        { roomID: "r", prompt: "edit", delivery: "steer", model: "openrouter/model" },
+        events,
+      ),
+    ).rejects.toBe(failure);
+    expect(events).toHaveBeenCalledWith({ type: "changes", changes });
+  });
+
   it.each([true, false])(
     "checkpoints an expired execution and only interrupts while it owns the turn (current: %s)",
     async (isCurrent) => {
@@ -233,6 +304,7 @@ function hostFixture(overrides: HostOverrides): OpenCodeHost {
       create: vi.fn().mockResolvedValue({ id: "session-1" }),
       get: vi.fn().mockResolvedValue({ id: "session-1" }),
       prompt: vi.fn().mockResolvedValue(undefined),
+      log: async function* () {},
       wait: vi.fn().mockResolvedValue(undefined),
       interrupt: vi.fn().mockResolvedValue(undefined),
       switchModel: vi.fn().mockResolvedValue(undefined),

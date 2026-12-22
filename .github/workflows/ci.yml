@@ -58,6 +58,7 @@ jobs:
           key: ${{ steps.transforms.outputs.cache-primary-key }}
 
   browser-regressions:
+    if: ${{ github.event.pull_request.draft != true }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

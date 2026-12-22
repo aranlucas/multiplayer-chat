@@ -20,6 +20,54 @@ describe("replaceExact", () => {
 });
 
 describe("RepositoryWorkspace.ensureReady", () => {
+  it("preserves edits made after a checkpoint when another tool opens the same checkout", async () => {
+    const database = sqliteStorage();
+    database.sql
+      .exec(`CREATE TABLE relay_room (singleton INTEGER PRIMARY KEY, room_id TEXT, repository TEXT, branch TEXT, commit_sha TEXT, workspace_status TEXT, workspace_error TEXT, workspace_restore_pending INTEGER);
+      INSERT INTO relay_room VALUES (1, 'room-1', 'owner/repo', 'main', 'abc123', 'ready', NULL, 0);`);
+    const sandbox = new RailwayRoomSandbox(database, {});
+    vi.spyOn(sandbox, "configured", "get").mockReturnValue(true);
+
+    const exec = vi.spyOn(sandbox, "exec").mockImplementation((command) =>
+      Promise.resolve({
+        success: true,
+        exitCode: 0,
+        timedOut: false,
+        truncated: false,
+        stderr: "",
+        stdout: command.includes("get-url") ? "https://github.com/owner/repo.git" : "abc123",
+      }),
+    );
+
+    let content = "newer edit";
+
+    const write = vi.spyOn(sandbox, "writeFile").mockImplementation((_, value) => {
+      content = value;
+
+      return Promise.resolve();
+    });
+
+    const workspace = new RepositoryWorkspace(database, {}, sandbox);
+
+    try {
+      workspace.syncNativeAgentChanges([{ path: "a.txt", content: "old checkpoint" }]);
+      await workspace.ensureReady();
+      expect(content).toBe("newer edit");
+      exec.mockRejectedValueOnce(new Error("offline"));
+      await expect(workspace.ensureReady()).rejects.toThrow("offline");
+      await workspace.ensureReady();
+      expect(content).toBe("newer edit");
+
+      database.sql.exec("UPDATE relay_room SET workspace_restore_pending = 1");
+      write.mockRejectedValueOnce(new Error("restore failed"));
+      await expect(workspace.ensureReady()).rejects.toThrow("restore failed");
+      await workspace.ensureReady();
+      expect(content).toBe("old checkpoint");
+    } finally {
+      database.close();
+    }
+  });
+
   it("does not replace the repository when a Railway probe fails", async () => {
     const transportError = new Error("Railway GraphQL request failed with HTTP 503");
 
