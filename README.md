@@ -80,6 +80,8 @@ RELAY_BUILD_SHA="$(git rev-parse HEAD)" pnpm build:preview
 GITHUB_SHA="$(git rev-parse HEAD)" pnpm exec cf previews deploy --prebuilt --mode relay-preview
 ```
 
+Production, previews and browser tests use [cloudflare.config.ts](cloudflare.config.ts) to select the Worker by mode. Its Durable Object exports preserve the original migration history. Tag `v1` created SQLite-backed `AgentRoom`, `v2` added SQLite-backed `Sandbox`, and `v3` deleted `Sandbox`. Keep the deleted export when updating the Worker.
+
 Production and previews share `vite.config.ts`. `pnpm build:preview` sets `CLOUDFLARE_PREVIEW_BUILD=true` to mark the build as a native Preview and uses mode `relay-preview` to select the Preview configuration. The generated `.cloudflare/output/v1/config.json` records these settings in `buildContext`.
 
 The CLI names the Preview after the current Git or CI branch. On a detached checkout, pass `--preview-name <branch>`. The build embeds the commit SHA from `WORKERS_CI_COMMIT_SHA` or `RELAY_BUILD_SHA`. The deploy command passes the same SHA to `cf` through `GITHUB_SHA` so Cloudflare records it on the deployment.
@@ -88,7 +90,7 @@ For Relay branches in the connected repository, the control Worker polls Cloudfl
 
 Previews serve the UI and readiness endpoint, and participants continue connecting to the existing production room service. They do not bind an isolated `AGENT_ROOMS` namespace, so a handoff retains the room's participants, transcript, and unsent draft. Preview URLs are public unless Cloudflare Access is configured.
 
-Configure Workers Builds on `relay-multiplayer-agent` as follows:
+Configure Workers Builds on `relay-multiplayer-agent` as follows. The production build already creates the complete Worker and assets. Using `--prebuilt` deploys that output without running Vite a second time.
 
 | Target              | Build command            | Deploy command                                                                                     |
 | ------------------- | ------------------------ | -------------------------------------------------------------------------------------------------- |
