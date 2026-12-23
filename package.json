@@ -16,6 +16,8 @@
     "format:check": "oxfmt --check .",
     "typecheck": "tsc -b --pretty false",
     "test": "vitest run --config vitest.config.ts",
+    "test:e2e": "e2e run",
+    "check": "pnpm lint && pnpm format:check && pnpm typecheck && pnpm test && pnpm build && pnpm build:preview && pnpm test:e2e",
     "deploy": "pnpm build && cf deploy --prebuilt",
     "cf-typegen": "cf workers types"
   },

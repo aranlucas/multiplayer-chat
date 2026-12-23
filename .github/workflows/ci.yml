@@ -40,15 +40,7 @@ jobs:
           path: node_modules/.vitest-cache
           key: vitest-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup.outputs.runtime-version }}-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'vitest.config.ts', 'tsconfig*.json', 'test/server/fixtures/*.config.ts') }}
 
-      - parallel:
-          - name: Lint
-            run: pnpm lint && pnpm format:check
-
-          - name: Test
-            run: pnpm test
-
-          - name: Typecheck and build (SPA + Worker Preview)
-            run: pnpm typecheck && pnpm build && pnpm build:preview
+      - run: pnpm check
 
       - name: Seed Vitest transforms from main
         if: ${{ github.ref == 'refs/heads/main' && steps.transforms.outputs.cache-hit != 'true' }}
@@ -57,18 +49,6 @@ jobs:
           path: node_modules/.vitest-cache
           key: ${{ steps.transforms.outputs.cache-primary-key }}
 
-  browser-regressions:
-    if: ${{ github.event.pull_request.draft != true }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
-        with:
-          cache: true
-          save-cache: false
-          require-lockfile: true
-      - run: pnpm exec e2e run
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
