@@ -46,7 +46,9 @@ jobs:
           # A PR close and branch deletion may both clean up the same Preview.
           if output=$(npx --yes "cf@$CF_VERSION" previews delete "$BRANCH" --worker "$WORKER_NAME" --force 2>&1); then
             printf '%s\n' "$output"
-          elif grep -Fq '[10025] Preview not found' <<<"$output"; then
+          elif jq -es '
+            length == 1 and (.[0].error | .status == 404 and [.errors[].code] == [10025])
+          ' <<<"$output" >/dev/null 2>&1; then
             echo "::notice::No Preview named '$BRANCH' to delete."
           else
             printf '%s\n' "$output" >&2
