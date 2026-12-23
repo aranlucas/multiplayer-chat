@@ -82,6 +82,7 @@ import { RepositoryWorkspace } from "./workspace";
 import { RailwayRoomSandbox } from "./railway-sandbox";
 import {
   GitHubPullRequestClient,
+  publicPullRequestState,
   type ExistingPullRequest,
   type PullRequestResult,
 } from "./github-pull-request";
@@ -336,7 +337,13 @@ function nextPreviewAlarm(createdAt: number) {
   return Math.min(now + interval, createdAt + previewTimeout);
 }
 
+interface ObservedPull {
+  url: string;
+  state: RoomInfo["pullRequestState"];
+}
+
 export class AgentRoomCore {
+  private observedPull?: ObservedPull;
   private repositoryConfiguration = false;
   private activeTurnInvocations = 0;
   protected pullRequestPublication?: Promise<PullRequestResult>;
@@ -546,6 +553,8 @@ export class AgentRoomCore {
       sealedCredential,
       workspace.workspaceRevision,
     );
+
+    this.observedPull = { url: result.url, state: "open" };
 
     const revision = this.insertRevision({
       workspaceRevision: workspace.workspaceRevision,
@@ -915,9 +924,36 @@ export class AgentRoomCore {
     }
   }
 
+  private async refreshPullRequest() {
+    const room = this.getRoom();
+
+    if (!room.pullRequestNumber || !room.pullRequestURL) {
+      return;
+    }
+
+    const observation = { url: room.pullRequestURL, state: room.pullRequestState };
+    this.observedPull = observation;
+
+    const state = await publicPullRequestState(room.repository, room.pullRequestNumber).catch(
+      () => null,
+    );
+
+    // A newer connection or publication supersedes this observation.
+    if (this.observedPull !== observation || (state ?? undefined) === observation.state) {
+      return;
+    }
+
+    observation.state = state ?? undefined;
+    this.broadcast({ type: "room", room: this.getRoom() });
+  }
+
   // eslint-disable-next-line require-await, typescript/require-await -- Preserve the async API: validation and storage failures must reject the returned promise.
   async fetch(request: Request): Promise<Response> {
     const admission = this.admit(request);
+
+    if (admission.ok) {
+      this.ctx.waitUntil(this.refreshPullRequest());
+    }
 
     if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
       return admission.ok
@@ -2056,6 +2092,8 @@ export class AgentRoomCore {
       opencodeSessionID: row.opencode_session_id ?? undefined,
       workspaceRevision: row.workspace_revision,
       publishedWorkspaceRevision: row.published_workspace_revision,
+      pullRequestState:
+        this.observedPull?.url === row.pull_request_url ? this.observedPull?.state : undefined,
       pullRequestURL: row.pull_request_url ?? undefined,
       pullRequestNumber: row.pull_request_number ?? undefined,
       pullRequestBranch: row.pull_request_branch ?? undefined,

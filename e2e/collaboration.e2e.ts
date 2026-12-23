@@ -51,3 +51,14 @@ test("independent same-name visitors retain separate identities and shared plann
   expect(reloaded).toBe(second);
   await expect(browser.locator(".participant-row")).toHaveCount(2);
 });
+
+test("demo shows the merged PR and its published revision across reloads", async ({
+  app,
+  browser,
+  screen,
+}) => {
+  await app.open("/r/reconnect-loop");
+  await expect(screen.getByText("Merged · r7", { exact: true })).toBeVisible();
+  await browser.reload();
+  await expect(screen.getByText("Merged · r7", { exact: true })).toBeVisible();
+});

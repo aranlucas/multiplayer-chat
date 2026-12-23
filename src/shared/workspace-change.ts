@@ -3,6 +3,7 @@ import { z } from "zod";
 export interface WorkspaceChange {
   path: string;
   content: string | null;
+  executable?: boolean;
 }
 
 interface GitChangePath {
@@ -20,6 +21,7 @@ const workspaceChangeSchema = z.object({
   path: z
     .string({ error: "Invalid changed file path" })
     .refine(isSafeWorkspacePath, "Invalid changed file path"),
+  executable: z.boolean().optional(),
   content: z.string({ error: "Invalid changed file content" }).nullable(),
 });
 

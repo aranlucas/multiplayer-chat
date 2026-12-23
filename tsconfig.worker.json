@@ -15,6 +15,7 @@
     }
   },
   "include": [
+    "e2e/worker.ts",
     "src/worker.ts",
     "src/http-app.ts",
     "src/preview-worker.ts",

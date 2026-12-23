@@ -4,7 +4,7 @@ import { replaceExact } from "@/shared/exact-edit";
 import { RailwayRoomSandbox } from "@/server/railway-sandbox";
 import { sqliteStorage } from "@test/server/fixtures/sqlite-storage";
 import { deferred } from "@test/server/fixtures/deferred";
-import { RepositoryWorkspace } from "@/server/workspace";
+import { RepositoryWorkspace, readTarTextFiles } from "@/server/workspace";
 
 type WorkspaceContentRow = { content: string };
 
@@ -186,6 +186,46 @@ describe("published workspace association", () => {
 });
 
 describe("RepositoryWorkspace checkpoint ownership", () => {
+  it("keeps the executable bit of an untracked sandbox file in the publication snapshot", async () => {
+    const database = sqliteStorage();
+
+    try {
+      database.sql.exec(
+        "CREATE TABLE relay_room (singleton INTEGER PRIMARY KEY, commit_sha TEXT, workspace_revision INTEGER); INSERT INTO relay_room VALUES(1,'base',1)",
+      );
+      const sandbox = new RailwayRoomSandbox(database, {});
+      vi.spyOn(sandbox, "configured", "get").mockReturnValue(true);
+      vi.spyOn(sandbox, "exec").mockImplementation((command) =>
+        Promise.resolve({
+          success: true,
+          exitCode: 0,
+          stderr: "",
+          truncated: false,
+          timedOut: false,
+          stdout: command.startsWith("git ls-files")
+            ? "run\0"
+            : command.includes("test -x")
+              ? "executable"
+              : "",
+        }),
+      );
+      vi.spyOn(sandbox, "readFile").mockResolvedValue("echo ok");
+      const workspace = new RepositoryWorkspace(database, {}, sandbox);
+      await workspace.syncSandboxChanges();
+      vi.spyOn(workspace, "ensureReady").mockResolvedValue({
+        repository: "owner/repo",
+        branch: "main",
+        commitSHA: "base",
+        directory: "/workspace",
+      });
+      expect((await workspace.pullRequestWorkspace()).changes).toEqual([
+        { path: "run", content: "echo ok", executable: true },
+      ]);
+    } finally {
+      database.close();
+    }
+  });
+
   it("does not overwrite newer edits if ownership changes during a sandbox read", async () => {
     const database = sqliteStorage();
     database.sql
@@ -228,5 +268,83 @@ describe("RepositoryWorkspace checkpoint ownership", () => {
     } finally {
       database.close();
     }
+  });
+});
+
+function tarEntry(name: string, content: string, type = "0") {
+  const encoder = new TextEncoder();
+  const data = encoder.encode(content);
+  const entry = new Uint8Array(512 + Math.ceil(data.length / 512) * 512);
+  entry.set(encoder.encode(name));
+  entry.set(encoder.encode(data.length.toString(8).padStart(11, "0")), 124);
+  entry.set(encoder.encode(type), 156);
+  entry.set(data, 512);
+
+  return entry;
+}
+
+describe("GitHub archive workspace", () => {
+  it.each([
+    { maxFiles: 1, maxBytes: 50, maxFileBytes: 50 },
+    { maxFiles: 5, maxBytes: 5, maxFileBytes: 50 },
+    { maxFiles: 5, maxBytes: 50, maxFileBytes: 3 },
+  ])(
+    "persists a ready but partial workspace after exceeding $maxFiles files, $maxBytes bytes or $maxFileBytes per file",
+    async (limits) => {
+      const database = sqliteStorage();
+
+      try {
+        database.sql.exec(
+          "CREATE TABLE relay_room(singleton INTEGER PRIMARY KEY,repository TEXT,branch TEXT,commit_sha TEXT,workspace_status TEXT,workspace_error TEXT); INSERT INTO relay_room VALUES(1,'owner/repo','main','base','cloning',NULL)",
+        );
+        const archive = new Blob([tarEntry("root/a", "é"), tarEntry("root/b", "next")]);
+        vi.stubGlobal(
+          "fetch",
+          vi
+            .fn()
+            .mockResolvedValue(
+              new Response(archive.stream().pipeThrough(new CompressionStream("gzip"))),
+            ),
+        );
+        const workspace = new RepositoryWorkspace(database, {}, undefined, limits);
+        expect(await workspace.search("next")).toContain("partial workspace");
+        expect(await workspace.search("é")).toContain("./a:1:1:é");
+
+        const row = database.sql
+          .exec("SELECT workspace_status,workspace_error FROM relay_room")
+          .one();
+
+        expect(row.workspace_status).toBe("ready");
+        expect(row.workspace_error).toContain("partial workspace");
+        expect(fetch).toHaveBeenCalledOnce();
+      } finally {
+        vi.unstubAllGlobals();
+        database.close();
+      }
+    },
+  );
+
+  it("uses a byte-counted pax path only for the following entry at the exact limits", async () => {
+    const name = "é".repeat(60);
+
+    const archive = new Blob([
+      tarEntry("header", `135 path=root/${name}\n`, "x"),
+      tarEntry("root/short", "é"),
+      tarEntry("root/b", "b"),
+    ]);
+
+    expect(
+      readTarTextFiles(new Uint8Array(await archive.arrayBuffer()), {
+        maxFiles: 2,
+        maxBytes: 3,
+        maxFileBytes: 2,
+      }),
+    ).toEqual({
+      files: [
+        { path: name, content: "é" },
+        { path: "b", content: "b" },
+      ],
+      truncated: false,
+    });
   });
 });

@@ -48,6 +48,11 @@ function pullRequestButton(markup: string) {
 }
 
 describe("Header branch context", () => {
+  it("shows partial repository coverage while ready", () => {
+    expect(
+      renderHeader({ room: { ...room, workspaceError: "Search covers a partial workspace." } }),
+    ).toContain("Partial workspace");
+  });
   it("shows the room's configured branch", () => {
     expect(renderHeader()).toContain("feature/reconnect");
   });
@@ -56,6 +61,19 @@ describe("Header branch context", () => {
 describe("Header publication", () => {
   const unpublished = { ...room, workspaceRevision: 3, publishedWorkspaceRevision: 2 };
   const pullRequestURL = "https://github.com/aranlucas/multiplayer-chat/pull/7";
+
+  it("offers a new PR after closure while keeping the last published revision visible", () => {
+    const button = pullRequestButton(
+      renderHeader({
+        room: { ...unpublished, pullRequestURL, pullRequestState: "closed" },
+        pullRequestURL,
+        githubLogin: "maya",
+      }),
+    );
+
+    expect(button?.getAttribute("aria-label")).toBe("Create pull request");
+    expect(button?.textContent).toContain("Closed · r2");
+  });
 
   it("offers maintainers an explicit push of the revision on screen", () => {
     const button = pullRequestButton(

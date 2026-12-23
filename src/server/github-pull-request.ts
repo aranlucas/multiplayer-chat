@@ -60,13 +60,19 @@ const repositorySchema = z.object({
 
 const shaSchema = z.object({ sha: z.string() });
 
+const treeSchema = z.object({
+  truncated: z.boolean(),
+  tree: z.array(shaSchema.extend({ path: z.string(), mode: z.string() })),
+});
+
 const commitSchema = shaSchema.extend({ tree: shaSchema });
 
 const refSchema = z.object({ object: shaSchema });
 
 const pullSchema = z.object({ number: z.number(), html_url: z.string() });
 
-const pullStateSchema = z.object({ state: z.string() });
+const pullStateSchema = z.object({ state: z.enum(["open", "closed"]) });
+const publicPullSchema = pullStateSchema.extend({ merged: z.boolean() });
 
 const deploymentsSchema = z.array(z.object({ id: z.number(), environment: z.string().optional() }));
 
@@ -80,6 +86,22 @@ const statusesSchema = z.array(
 );
 
 const API_VERSION = "2026-03-10";
+
+// Public workspace repositories remain readable after the deployment credential expires.
+export async function publicPullRequestState(repository: string, number: number) {
+  const response = await fetch(`https://api.github.com/repos/${repository}/pulls/${number}`, {
+    headers: { "User-Agent": "relay-multiplayer-agent", "X-GitHub-Api-Version": API_VERSION },
+    signal: AbortSignal.timeout(5000),
+  });
+
+  if (!response.ok) {
+    return null;
+  }
+
+  const pull = publicPullSchema.parse(await response.json());
+
+  return pull.merged ? ("merged" as const) : pull.state;
+}
 
 export class GitHubPullRequestClient {
   constructor(
@@ -275,6 +297,60 @@ export class GitHubPullRequestClient {
     baseTreeSHA: string,
     changes: WorkspaceChange[],
   ) {
+    const readTree = (sha: string, recursive = true) =>
+      this.request(
+        treeSchema,
+        `/repos/${writeRepository}/git/trees/${sha}${recursive ? "?recursive=1" : ""}`,
+      );
+
+    const base = await readTree(baseTreeSHA);
+    const entries = new Map(base.tree.map((entry) => [entry.path, entry]));
+    const subtrees = new Map<string, ReturnType<typeof readTree>>();
+
+    const modes = await Promise.all(
+      changes.map(async (change) => {
+        let mode = entries.get(change.path)?.mode;
+
+        if (!mode && base.truncated) {
+          // Bound fallback to one subtree per missing path. Never guess a mode from incomplete data.
+          const parts = change.path.split("/");
+          parts.pop();
+
+          while (parts.length && !entries.has(parts.join("/"))) {
+            parts.pop();
+          }
+
+          const directory = parts.join("/");
+          const parent = entries.get(directory);
+
+          if (directory && parent?.mode !== "040000") {
+            throw new Error(`Incomplete Git tree for ${change.path}`);
+          }
+
+          const sha = parent?.sha ?? baseTreeSHA;
+          const lookup = subtrees.get(sha) ?? readTree(sha, Boolean(parent));
+          subtrees.set(sha, lookup);
+          const subtree = await lookup;
+          const relative = directory ? change.path.slice(directory.length + 1) : change.path;
+          mode = subtree.tree.find((entry) => entry.path === relative)?.mode;
+
+          if (
+            !mode &&
+            (subtree.truncated ||
+              (!parent && subtree.tree.some((entry) => relative.startsWith(entry.path + "/"))))
+          ) {
+            throw new Error(`Incomplete Git tree for ${change.path}`);
+          }
+        }
+
+        if (mode && mode !== "100755" && mode !== "100644") {
+          throw new Error(`Unsupported Git mode ${mode} for ${change.path}`);
+        }
+
+        return mode ?? (change.executable ? "100755" : "100644");
+      }),
+    );
+
     const blobs = await Promise.all(
       changes.map(async (change) => {
         if (change.content === null) {
@@ -300,9 +376,9 @@ export class GitHubPullRequestClient {
       method: "POST",
       body: JSON.stringify({
         base_tree: baseTreeSHA,
-        tree: blobs.map((blob) => ({
+        tree: blobs.map((blob, index) => ({
           path: blob.path,
-          mode: "100644",
+          mode: modes[index],
           type: "blob",
           sha: blob.sha,
         })),

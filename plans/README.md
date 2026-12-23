@@ -9,8 +9,8 @@ The run was non-interactive and nobody picked findings, so **the default selecti
 | --------------------------------------------------- | ------------------------------------------------------------------------------ | -------- | ------ | ---------- | ------------------------- |
 | [001](001-reopen-publication-after-pr-closes.md)    | Open a new PR when the saved PR is closed, merged or its branch is gone        | P1       | M      | —          | DONE (shipped in this PR) |
 | [002](002-publish-as-second-participant.md)         | Let a second participant publish when the PR lives on another user's fork      | P2       | M      | 001        | TODO                      |
-| [003](003-preserve-file-modes-in-pull-requests.md)  | Preserve executable file modes in published trees                              | P2       | M      | —          | TODO                      |
-| [004](004-report-truncated-remote-workspace.md)     | Report a truncated Workers-native workspace instead of silently dropping files | P3       | S      | —          | TODO                      |
+| [003](003-preserve-file-modes-in-pull-requests.md)  | Preserve executable file modes in published trees                              | P2       | M      | —          | DONE                      |
+| [004](004-report-truncated-remote-workspace.md)     | Report a truncated Workers-native workspace instead of silently dropping files | P3       | S      | —          | DONE                      |
 | [005](005-constant-time-deployment-webhook-auth.md) | Constant-time deployment callback secret comparison                            | P3       | S      | —          | DONE (room access PR)     |
 
 Status values: TODO | IN PROGRESS | DONE | BLOCKED (with reason) | REJECTED (with rationale)

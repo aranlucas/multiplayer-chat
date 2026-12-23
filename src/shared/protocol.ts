@@ -58,6 +58,7 @@ export interface RoomInfo {
   opencodeSessionID?: string;
   workspaceRevision: number;
   publishedWorkspaceRevision: number;
+  pullRequestState?: "open" | "closed" | "merged";
   pullRequestURL?: string;
   pullRequestNumber?: number;
   pullRequestBranch?: string;
@@ -450,6 +451,7 @@ const roomSchema = z.object({
   opencodeSessionID: z.string().optional(),
   workspaceRevision: z.number(),
   publishedWorkspaceRevision: z.number(),
+  pullRequestState: z.enum(["open", "closed", "merged"]).optional(),
   pullRequestURL: z.string().optional(),
   pullRequestNumber: z.number().optional(),
   pullRequestBranch: z.string().optional(),

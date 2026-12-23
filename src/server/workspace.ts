@@ -24,7 +24,7 @@ type SqlColumnRow = { name: string };
 
 type SqlCountRow = { count: number };
 
-type WorkspaceChangeRow = { path: string; content: string; deleted: number };
+type WorkspaceChangeRow = { path: string; content: string; executable: number; deleted: number };
 
 type WorkspaceFile = { path: string; content: string };
 
@@ -57,6 +57,15 @@ interface PullRequestWorkspace extends WorkspaceInfo {
   changes: WorkspaceChange[];
 }
 
+const archiveLimits = {
+  maxFiles: 5000,
+  maxBytes: 20_000_000,
+  maxFileBytes: MAX_WORKSPACE_FILE_BYTES,
+};
+
+const partialNotice =
+  "Search covers a partial workspace. Some files exceeded the repository import limits.";
+
 const MAX_TOOL_OUTPUT = 60_000;
 
 export class RepositoryWorkspace {
@@ -67,6 +76,7 @@ export class RepositoryWorkspace {
     private readonly storage: RoomStorage,
     env: WorkspaceEnv,
     sandbox?: RailwayRoomSandbox,
+    private readonly limits = archiveLimits,
   ) {
     this.sandbox = sandbox ?? new RailwayRoomSandbox(storage, env);
   }
@@ -119,7 +129,11 @@ export class RepositoryWorkspace {
     await this.ensureReady();
 
     if (!this.sandbox.configured) {
-      return this.searchRemote(value);
+      const results = this.searchRemote(value);
+
+      return this.room().workspace_error === partialNotice
+        ? `${partialNotice}\n${results}`
+        : results;
     }
 
     const result = await this.sandbox.exec(
@@ -227,7 +241,12 @@ export class RepositoryWorkspace {
 
     try {
       if (!this.sandbox.configured) {
-        return await this.prepareRemote(repository, branch, row.commit_sha);
+        return await this.prepareRemote(
+          repository,
+          branch,
+          row.commit_sha,
+          row.workspace_error === partialNotice,
+        );
       }
 
       const current = await this.sandbox.exec(
@@ -329,6 +348,7 @@ export class RepositoryWorkspace {
         path TEXT PRIMARY KEY,
         original TEXT NOT NULL,
         content TEXT NOT NULL,
+        executable INTEGER NOT NULL DEFAULT 0,
         deleted INTEGER NOT NULL DEFAULT 0
       );
     `);
@@ -336,6 +356,12 @@ export class RepositoryWorkspace {
     const columns = this.storage.sql
       .exec<SqlColumnRow>("PRAGMA table_info(relay_workspace_changes)")
       .toArray();
+
+    if (!columns.some((column) => column.name === "executable")) {
+      this.storage.sql.exec(
+        "ALTER TABLE relay_workspace_changes ADD COLUMN executable INTEGER NOT NULL DEFAULT 0",
+      );
+    }
 
     if (!columns.some((column) => column.name === "deleted")) {
       this.storage.sql.exec(
@@ -348,6 +374,7 @@ export class RepositoryWorkspace {
     repository: string,
     branch: string,
     pinnedCommit: string | null,
+    wasTruncated: boolean,
   ): Promise<WorkspaceInfo> {
     this.ensureRemoteSchema();
 
@@ -356,6 +383,7 @@ export class RepositoryWorkspace {
       .one();
 
     let commitSHA = pinnedCommit;
+    let truncated = wasTruncated;
 
     if (commitSHA === undefined || commitSHA === null || commitSHA.length === 0) {
       commitSHA = await resolveGitHubBranch(repository, branch);
@@ -376,10 +404,11 @@ export class RepositoryWorkspace {
         await new Response(compressed.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer(),
       );
 
-      const files = readTarTextFiles(bytes);
+      const archiveFiles = readTarTextFiles(bytes, this.limits);
+      truncated = archiveFiles.truncated;
       this.storage.sql.exec("DELETE FROM relay_workspace_files");
 
-      for (const file of files) {
+      for (const file of archiveFiles.files) {
         this.storage.sql.exec(
           "INSERT INTO relay_workspace_files (path, content) VALUES (?, ?)",
           file.path,
@@ -389,8 +418,9 @@ export class RepositoryWorkspace {
     }
 
     this.storage.sql.exec(
-      "UPDATE relay_room SET commit_sha = ?, workspace_status = 'ready', workspace_error = NULL WHERE singleton = 1",
+      "UPDATE relay_room SET commit_sha = ?, workspace_status = 'ready', workspace_error = ? WHERE singleton = 1",
       commitSHA,
+      truncated ? partialNotice : null,
     );
 
     return {
@@ -431,11 +461,12 @@ export class RepositoryWorkspace {
 
     return this.storage.sql
       .exec<WorkspaceChangeRow>(
-        "SELECT path, content, deleted FROM relay_workspace_changes ORDER BY path",
+        "SELECT path, content, deleted, executable FROM relay_workspace_changes ORDER BY path",
       )
       .toArray()
       .map((change) => ({
         path: change.path,
+        executable: change.executable ? true : undefined,
         content: change.deleted ? null : change.content,
       }));
   }
@@ -451,7 +482,9 @@ export class RepositoryWorkspace {
     );
 
     for (const change of this.storage.sql
-      .exec<WorkspaceChangeRow>("SELECT path, content, deleted FROM relay_workspace_changes")
+      .exec<WorkspaceChangeRow>(
+        "SELECT path, content, deleted, executable FROM relay_workspace_changes",
+      )
       .toArray()) {
       if (change.deleted) {
         files.delete(change.path);
@@ -487,11 +520,12 @@ export class RepositoryWorkspace {
       .toArray()[0];
 
     this.storage.sql.exec(
-      "INSERT INTO relay_workspace_changes (path, original, content, deleted) VALUES (?, ?, ?, ?) ON CONFLICT(path) DO UPDATE SET content = excluded.content, deleted = excluded.deleted",
+      "INSERT INTO relay_workspace_changes (path, original, content, deleted, executable) VALUES (?, ?, ?, ?, ?) ON CONFLICT(path) DO UPDATE SET executable = excluded.executable, content = excluded.content, deleted = excluded.deleted",
       change.path,
       existing?.original ?? base?.content ?? "",
       change.content ?? "",
       change.content === null ? 1 : 0,
+      change.executable ? 1 : 0,
     );
   }
 
@@ -547,7 +581,7 @@ export class RepositoryWorkspace {
 
       // eslint-disable-next-line no-await-in-loop -- Validate and bound each file before reading the next file into memory.
       const regular = await this.sandbox.exec(
-        `test -f ${shellQuote(change.path)} && test ! -L ${shellQuote(change.path)}`,
+        `test -f ${shellQuote(change.path)} && test ! -L ${shellQuote(change.path)} && if test -x ${shellQuote(change.path)}; then printf executable; fi`,
         { cwd: WORKSPACE_DIRECTORY, timeout: 5_000 },
       );
 
@@ -564,7 +598,11 @@ export class RepositoryWorkspace {
         throw new Error("Workspace changes are too large");
       }
 
-      changes.push({ path: change.path, content: file });
+      changes.push({
+        path: change.path,
+        content: file,
+        executable: regular.stdout === "executable" ? true : undefined,
+      });
     }
 
     return parseWorkspaceChanges(changes);
@@ -591,6 +629,19 @@ export class RepositoryWorkspace {
       ensureFileSize(change.path, change.content);
       // eslint-disable-next-line no-await-in-loop -- Ordered writes preserve parent-path changes and stop at the first failure.
       await this.sandbox.writeFile(fullPath, change.content);
+
+      if (change.executable) {
+        // eslint-disable-next-line no-await-in-loop -- Restore permissions after the corresponding write succeeds.
+        const result = await this.sandbox.exec(`chmod +x -- ${shellQuote(fullPath)}`, {
+          timeout: 10000,
+        });
+
+        if (!result.success) {
+          throw new Error(
+            compactFailure(`Unable to restore permissions for ${change.path}`, result),
+          );
+        }
+      }
     }
   }
 }
@@ -633,13 +684,47 @@ async function resolveGitHubBranch(repository: string, branch: string): Promise<
   return match[1];
 }
 
-function readTarTextFiles(bytes: Uint8Array): Array<WorkspaceFile> {
+function paxPath(data: Uint8Array, decoder: TextDecoder) {
+  let start = 0;
+
+  while (start < data.length) {
+    const space = data.indexOf(32, start);
+
+    if (space <= start) {
+      break;
+    }
+
+    const length = Number(decoder.decode(data.subarray(start, space)));
+    const end = start + length;
+
+    if (
+      !Number.isSafeInteger(length) ||
+      end <= space + 1 ||
+      end > data.length ||
+      data[end - 1] !== 10
+    ) {
+      break;
+    }
+
+    const record = decoder.decode(data.subarray(space + 1, end - 1));
+
+    if (record.startsWith("path=")) {
+      return record.slice(5);
+    }
+
+    start = end;
+  }
+}
+
+export function readTarTextFiles(bytes: Uint8Array, limits = archiveLimits) {
+  let extendedPath: string | undefined;
+  let truncated = false;
   const decoder = new TextDecoder();
   const files: Array<WorkspaceFile> = [];
   let offset = 0;
   let totalBytes = 0;
 
-  while (offset + 512 <= bytes.length && files.length < 5_000 && totalBytes < 20_000_000) {
+  while (offset + 512 <= bytes.length) {
     const header = bytes.subarray(offset, offset + 512);
 
     if (header.every((byte) => byte === 0)) {
@@ -648,7 +733,6 @@ function readTarTextFiles(bytes: Uint8Array): Array<WorkspaceFile> {
 
     const name = decodeTarString(header.subarray(0, 100), decoder);
     const prefix = decodeTarString(header.subarray(345, 500), decoder);
-    const rawPath = prefix ? `${prefix}/${name}` : name;
 
     const size = Number.parseInt(
       decodeTarString(header.subarray(124, 136), decoder).trim() || "0",
@@ -658,28 +742,41 @@ function readTarTextFiles(bytes: Uint8Array): Array<WorkspaceFile> {
     const type = header[156];
     const dataOffset = offset + 512;
     const data = bytes.subarray(dataOffset, dataOffset + size);
+    offset = dataOffset + Math.ceil(size / 512) * 512;
+
+    if (type === 120) {
+      extendedPath = paxPath(data, decoder);
+      continue;
+    }
+
+    const rawPath = extendedPath ?? (prefix ? `${prefix}/${name}` : name);
+    extendedPath = undefined;
     const slash = rawPath.indexOf("/");
     const path = slash >= 0 ? rawPath.slice(slash + 1) : rawPath;
 
-    if (
-      (type === 0 || type === 48) &&
-      path &&
-      size <= 500_000 &&
-      !data.subarray(0, 8_192).includes(0)
-    ) {
-      const content = decoder.decode(data);
-      files.push({ path, content });
-      totalBytes += content.length;
+    if ((type !== 0 && type !== 48) || !path || data.subarray(0, 8192).includes(0)) {
+      continue;
     }
 
-    offset = dataOffset + Math.ceil(size / 512) * 512;
+    if (size > limits.maxFileBytes) {
+      truncated = true;
+      continue;
+    }
+
+    if (files.length >= limits.maxFiles || totalBytes + size > limits.maxBytes) {
+      truncated = true;
+      break;
+    }
+
+    files.push({ path, content: decoder.decode(data) });
+    totalBytes += size;
   }
 
   if (!files.length) {
     throw new Error("GitHub archive did not contain readable text files");
   }
 
-  return files;
+  return { files, truncated };
 }
 
 function decodeTarString(bytes: Uint8Array, decoder: TextDecoder): string {
