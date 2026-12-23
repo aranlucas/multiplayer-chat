@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { sealGitHubCredential } from "@/server/github-auth";
 import type { RoomContext } from "@/server/agent-room-core";
 import { roomContext, TestRoom, simulationEnv } from "@test/server/fixtures/room";
 import { deferred } from "@test/server/fixtures/deferred";
@@ -9,6 +10,7 @@ import { BASE_COMMIT, fakeGitHub } from "@test/server/fixtures/github-api";
 const databases: ReturnType<typeof roomContext>["database"][] = [];
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 
   for (const database of databases.splice(0)) {
@@ -78,6 +80,49 @@ describe("deployment readiness", () => {
       });
     },
   );
+  it.each(["ready", "failed"] as const)(
+    "does not rearm a GitHub poll after a %s callback",
+    async (status) => {
+      const { context, database } = fixture();
+      const env = { ...simulationEnv, GITHUB_SESSION_SECRET: "local-test-key" };
+      const room = new TestRoom(context, env);
+      room.seed("room-1");
+      room.revision({ workspaceRevision: 1, commitSHA: "abc", status: "waiting" });
+
+      const credential = await sealGitHubCredential(
+        { accessToken: "synthetic", login: "maya" },
+        env,
+      );
+
+      database.sql.exec(
+        "UPDATE relay_room SET pull_request_head_sha = 'abc', github_credential = ?",
+        credential,
+      );
+      const setAlarm = vi.spyOn(context.storage, "setAlarm");
+      const pending = deferred<Response>();
+      const started = deferred<boolean>();
+      vi.stubGlobal("fetch", () => {
+        started.resolve(true);
+
+        return pending.promise;
+      });
+
+      const poll = room.alarm();
+      await started.promise;
+
+      const settled = await room.recordDeployment({
+        commitSHA: "abc",
+        status,
+        previewURL: "https://preview.example",
+      });
+
+      pending.resolve(Response.json([]));
+      await poll;
+      expect(room.info().latestRevision).toEqual(settled);
+      expect(setAlarm).not.toHaveBeenCalled();
+    },
+  );
+
   it.each(["waiting", "building", "failed"] as const)(
     "does not let a stale %s observation overwrite a ready callback",
     async (status) => {
@@ -201,6 +246,43 @@ describe("Cloudflare CLI Preview handoff", () => {
       participant: { ...participant, role: "contributor" },
       clientState: { draft: "unsent" },
     });
+  });
+
+  it("keeps early discovery fast and limits lookups through the 15-minute deadline", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const start = Date.now();
+    const { room, setAlarm } = previewRoom();
+    const fetcher = vi.fn().mockResolvedValue(new Response(null, { status: 404 }));
+    vi.stubGlobal("fetch", fetcher);
+
+    let next = start + 2_000;
+    const deadline = start + 15 * 60_000;
+
+    while (next < deadline) {
+      vi.setSystemTime(next);
+      setAlarm.mockClear();
+      // oxlint-disable-next-line eslint/no-await-in-loop -- Each alarm determines the next wake-up.
+      await room.alarm();
+      expect(room.info().latestRevision?.status).toBe("waiting");
+      expect(setAlarm).toHaveBeenCalledOnce();
+      next = Number(setAlarm.mock.calls[0]?.[0]);
+      expect(next).toBeGreaterThan(Date.now());
+      const maxWait = Date.now() < start + 120_000 ? 5_000 : 15_000;
+      expect(next - Date.now()).toBeLessThanOrEqual(maxWait);
+    }
+
+    expect(next).toBe(deadline);
+    expect(fetcher.mock.calls.length).toBeLessThanOrEqual(80);
+    vi.setSystemTime(deadline);
+    setAlarm.mockClear();
+    fetcher.mockClear();
+    await room.alarm();
+    expect(room.info().latestRevision).toMatchObject({
+      status: "failed",
+      failure: "Preview deployment was not ready within 15 minutes",
+    });
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(setAlarm).not.toHaveBeenCalled();
   });
 
   it.each([404, 503])("retries when the Preview API returns HTTP %s", async (status) => {

@@ -313,6 +313,29 @@ export interface RoomDependencies {
   >;
 }
 
+const previewTimeout = 15 * 60_000;
+
+function pendingPreview(room: RoomInfo | null) {
+  const revision = room?.latestRevision;
+
+  if (
+    revision &&
+    revision.commitSHA === room?.pullRequestHeadSHA &&
+    revision.status !== "ready" &&
+    revision.status !== "failed"
+  ) {
+    return revision;
+  }
+}
+
+function nextPreviewAlarm(createdAt: number) {
+  // Use persisted age so eviction and status updates cannot restart fast polling.
+  const now = Date.now();
+  const interval = now - createdAt < 2 * 60_000 ? 5_000 : 15_000;
+
+  return Math.min(now + interval, createdAt + previewTimeout);
+}
+
 export class AgentRoomCore {
   private repositoryConfiguration = false;
   private activeTurnInvocations = 0;
@@ -789,14 +812,9 @@ export class AgentRoomCore {
       return;
     }
 
-    const revision = room.latestRevision;
+    const revision = pendingPreview(room);
 
-    if (
-      !revision ||
-      revision.commitSHA !== room.pullRequestHeadSHA ||
-      revision.status === "ready" ||
-      revision.status === "failed"
-    ) {
+    if (!revision) {
       return;
     }
 
@@ -806,6 +824,10 @@ export class AgentRoomCore {
         () => true,
         () => false,
       );
+
+      if (pendingPreview(this.getRoomOrNull())?.id !== revision.id) {
+        return;
+      }
 
       if (ready) {
         await this.recordDeployment({
@@ -820,7 +842,7 @@ export class AgentRoomCore {
       }
     }
 
-    if (Date.now() - revision.createdAt > 15 * 60_000) {
+    if (Date.now() - revision.createdAt >= previewTimeout) {
       await this.recordDeployment({
         commitSHA: revision.commitSHA,
         status: "failed",
@@ -840,15 +862,7 @@ export class AgentRoomCore {
     ) {
       const deployment = await lookup(room.pullRequestBranch, revision.commitSHA).catch(() => null);
 
-      const latestRoom = this.getRoomOrNull();
-      const current = latestRoom?.latestRevision;
-
-      if (
-        latestRoom?.pullRequestHeadSHA !== revision.commitSHA ||
-        current?.id !== revision.id ||
-        current.status === "ready" ||
-        current.status === "failed"
-      ) {
+      if (pendingPreview(this.getRoomOrNull())?.id !== revision.id) {
         return;
       }
 
@@ -860,7 +874,7 @@ export class AgentRoomCore {
           provider: "cloudflare-workers-builds",
         });
       } else {
-        await this.ctx.storage.setAlarm(Date.now() + 5_000);
+        await this.ctx.storage.setAlarm(nextPreviewAlarm(revision.createdAt));
       }
 
       return;
@@ -883,6 +897,10 @@ export class AgentRoomCore {
       await verifyPreview(observation.environmentURL, room.pullRequestHeadSHA);
     }
 
+    if (pendingPreview(this.getRoomOrNull())?.id !== revision.id) {
+      return;
+    }
+
     await this.recordDeployment({
       commitSHA: room.pullRequestHeadSHA,
       status: observation.status,
@@ -893,7 +911,7 @@ export class AgentRoomCore {
     });
 
     if (observation.status === "waiting" || observation.status === "building") {
-      await this.ctx.storage.setAlarm(Date.now() + 5_000);
+      await this.ctx.storage.setAlarm(nextPreviewAlarm(revision.createdAt));
     }
   }
 
