@@ -70,6 +70,28 @@ it("build:preview produces v1 output marked as a native Preview and readable by 
   assert.equal(output.producer.name, "@cloudflare/vite-plugin");
   assert.deepEqual(output.buildContext, { isPreview: true, mode: "relay-preview" });
 
+  // Preview UI must reconnect to the control Worker without a separate room namespace.
+  const worker = z
+    .object({
+      name: z.string(),
+      env: z.record(z.string(), z.unknown()),
+    })
+    .parse(
+      JSON.parse(
+        await readFile(
+          join(directory, ".cloudflare/output/v1/workers/default/worker.config.json"),
+          "utf8",
+        ),
+      ),
+    );
+
+  assert.equal(worker.name, "relay-multiplayer-agent");
+  assert.deepEqual(worker.env.RELAY_CONTROL_ORIGIN, {
+    type: "text",
+    value: "https://relay-multiplayer-agent.aranlucas.workers.dev",
+  });
+  assert.equal("AGENT_ROOMS" in worker.env, false);
+
   // Load the same prebuilt Worker through cf without uploading a Preview.
   await run(
     join(project, "node_modules/.bin/cf"),
