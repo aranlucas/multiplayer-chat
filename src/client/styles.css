@@ -45,6 +45,10 @@
   line-height: 1.45;
 }
 
+:root[data-relay-build="preview"] {
+  --lime: #ff5ca8;
+}
+
 * {
   box-sizing: border-box;
 }

@@ -13,13 +13,8 @@ if (!container) {
 
 const root = createRoot(container);
 
-const accent = import.meta.env.VITE_RELAY_ACCENT;
-
-if (accent) {
-  document.documentElement.style.setProperty("--lime", accent);
-}
-
-document.documentElement.dataset.relayBuild = import.meta.env.VITE_RELAY_BUILD ?? "production";
+document.documentElement.dataset.relayBuild =
+  import.meta.env.MODE === "relay-preview" ? "preview" : "production";
 
 if (window.location.pathname.startsWith("/r/")) {
   resolveRelayBootstrap()
