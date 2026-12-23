@@ -375,6 +375,63 @@ describe("concurrent publication", () => {
 });
 
 describe("pull request lifecycle", () => {
+  it("updates the public PR state on reconnect and clears stale status when GitHub fails", async () => {
+    const { context, database, pending } = fixture();
+    const room = new TestRoom(context);
+    room.seed("room-1");
+    database.sql.exec(
+      "UPDATE relay_room SET repository='owner/repo', pull_request_number=42, pull_request_url='https://github.com/owner/repo/pull/42', pull_request_head_sha='head', published_workspace_revision=2",
+    );
+
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ state: "open", merged: false }))
+      .mockResolvedValueOnce(Response.json({ state: "closed", merged: false }))
+      .mockResolvedValueOnce(Response.json({ state: "closed", merged: true }))
+      .mockRejectedValueOnce(new Error("offline"));
+
+    vi.stubGlobal("fetch", fetcher);
+
+    async function reconnect() {
+      await room.fetch(new Request("https://room.test"));
+      await Promise.all(pending);
+
+      return room.info().pullRequestState;
+    }
+
+    expect(await reconnect()).toBe("open");
+    expect(await reconnect()).toBe("closed");
+    expect(await reconnect()).toBe("merged");
+    expect(await reconnect()).toBeUndefined();
+    expect(room.info().publishedWorkspaceRevision).toBe(2);
+  });
+
+  it("ignores a late status from a replaced pull request", async () => {
+    const { context, database, pending } = fixture();
+    const room = new TestRoom(context);
+    room.seed("room-1");
+    database.sql.exec(
+      "UPDATE relay_room SET repository='owner/repo', pull_request_number=42, pull_request_url='https://github.com/owner/repo/pull/42', pull_request_head_sha='head'",
+    );
+    const old = deferred<Response>();
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn<typeof fetch>()
+        .mockReturnValueOnce(old.promise)
+        .mockResolvedValueOnce(Response.json({ state: "open", merged: false })),
+    );
+    await room.fetch(new Request("https://room.test"));
+    database.sql.exec(
+      "UPDATE relay_room SET pull_request_number=43, pull_request_url='https://github.com/owner/repo/pull/43', pull_request_head_sha='new'",
+    );
+    await room.fetch(new Request("https://room.test"));
+    await pending.at(-1);
+    old.resolve(Response.json({ state: "closed", merged: true }));
+    await Promise.all(pending);
+    expect(room.info().pullRequestState).toBe("open");
+  });
+
   it("leaves GitHub untouched if Relay cannot save the publishing credential", async () => {
     const { context, database } = fixture();
     const room = new TestRoom(context, { ...simulationEnv, RELAY_MAINTAINER_SUBS: "maintainer" });
@@ -435,6 +492,7 @@ describe("pull request lifecycle", () => {
 
     expect(room.info()).toMatchObject({
       pullRequestNumber: 43,
+      pullRequestState: "open",
       pullRequestURL: "https://github.com/owner/repo/pull/43",
       pullRequestHeadSHA: "new-head",
       publishedWorkspaceRevision: 2,

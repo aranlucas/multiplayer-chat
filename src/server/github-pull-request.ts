@@ -71,7 +71,8 @@ const refSchema = z.object({ object: shaSchema });
 
 const pullSchema = z.object({ number: z.number(), html_url: z.string() });
 
-const pullStateSchema = z.object({ state: z.string() });
+const pullStateSchema = z.object({ state: z.enum(["open", "closed"]) });
+const publicPullSchema = pullStateSchema.extend({ merged: z.boolean() });
 
 const deploymentsSchema = z.array(z.object({ id: z.number(), environment: z.string().optional() }));
 
@@ -85,6 +86,22 @@ const statusesSchema = z.array(
 );
 
 const API_VERSION = "2026-03-10";
+
+// Public workspace repositories remain readable after the deployment credential expires.
+export async function publicPullRequestState(repository: string, number: number) {
+  const response = await fetch(`https://api.github.com/repos/${repository}/pulls/${number}`, {
+    headers: { "User-Agent": "relay-multiplayer-agent", "X-GitHub-Api-Version": API_VERSION },
+    signal: AbortSignal.timeout(5000),
+  });
+
+  if (!response.ok) {
+    return null;
+  }
+
+  const pull = publicPullSchema.parse(await response.json());
+
+  return pull.merged ? ("merged" as const) : pull.state;
+}
 
 export class GitHubPullRequestClient {
   constructor(

@@ -68,7 +68,18 @@ export function Header({
   const publishable =
     canPublish && room !== undefined && room.workspaceRevision > room.publishedWorkspaceRevision;
 
-  const pullRequest = pullRequestAction(publishable, pullRequestURL, githubLogin);
+  const state = room?.pullRequestState;
+  const closed = state === "merged" || state === "closed";
+
+  const pullRequest = pullRequestAction(
+    publishable,
+    publishable && closed ? undefined : pullRequestURL,
+    githubLogin,
+  );
+
+  const stateLabel = state
+    ? { open: "Open", merged: "Merged", closed: "Closed" }[state]
+    : "Unknown";
 
   async function share() {
     try {
@@ -94,15 +105,15 @@ export function Header({
         onConfigureModel={onConfigureModel}
         onRenameRoom={onRenameRoom}
       />
-      {room?.workspaceStatus === "ready" && room.workspaceError ? (
-        <span role="status" title={room.workspaceError}>
-          Partial workspace
-        </span>
-      ) : null}
       <div className="header-spacer" />
       <div className={`agent-state ${running ? "is-running" : ""}`}>
         <span className="status-dot" />
         <span>{roomStatus(connection, room)}</span>
+        {room?.workspaceStatus === "ready" && room.workspaceError ? (
+          <small role="status" title={room.workspaceError}>
+            Partial workspace
+          </small>
+        ) : null}
       </div>
       <div
         className="header-avatars"
@@ -133,6 +144,7 @@ export function Header({
         className="header-button pr-button"
         type="button"
         aria-label={pullRequest.description}
+        aria-describedby={room?.pullRequestURL ? "pr-status" : undefined}
         onClick={onPullRequest}
         disabled={
           creatingPullRequest ||
@@ -152,6 +164,15 @@ export function Header({
           <GitPullRequest size={16} />
         )}
         <span>{pullRequest.label}</span>
+        {room?.pullRequestURL ? (
+          <small
+            id="pr-status"
+            className="pr-status"
+            title={`Last published workspace revision ${room.publishedWorkspaceRevision}`}
+          >
+            {stateLabel} · r{room.publishedWorkspaceRevision}
+          </small>
+        ) : null}
       </button>
       {shareError ? <span role="alert">{shareError}</span> : null}
       <button
