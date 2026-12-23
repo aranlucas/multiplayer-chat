@@ -1712,7 +1712,7 @@ export class AgentRoomCore {
 
     const room = this.getRoomOrNull();
 
-    if (!room || !room.titleAuto) {
+    if (!room?.titleAuto) {
       return;
     }
 
