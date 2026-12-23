@@ -94,6 +94,11 @@ export function Header({
         onConfigureModel={onConfigureModel}
         onRenameRoom={onRenameRoom}
       />
+      {room?.workspaceStatus === "ready" && room.workspaceError ? (
+        <span role="status" title={room.workspaceError}>
+          Partial workspace
+        </span>
+      ) : null}
       <div className="header-spacer" />
       <div className={`agent-state ${running ? "is-running" : ""}`}>
         <span className="status-dot" />

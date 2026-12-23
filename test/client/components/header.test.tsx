@@ -48,6 +48,11 @@ function pullRequestButton(markup: string) {
 }
 
 describe("Header branch context", () => {
+  it("shows partial repository coverage while ready", () => {
+    expect(
+      renderHeader({ room: { ...room, workspaceError: "Search covers a partial workspace." } }),
+    ).toContain("Partial workspace");
+  });
   it("shows the room's configured branch", () => {
     expect(renderHeader()).toContain("feature/reconnect");
   });
