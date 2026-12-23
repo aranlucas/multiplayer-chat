@@ -36,6 +36,13 @@ describe("GitHubPullRequestClient", () => {
         return json({ sha: "a".repeat(40), tree: { sha: "base-tree" } });
       }
 
+      if (url.endsWith("/git/trees/base-tree?recursive=1")) {
+        return json({
+          truncated: false,
+          tree: [{ path: "scripts/build.sh", mode: "100755", sha: "script" }],
+        });
+      }
+
       if (url.endsWith("/git/blobs")) {
         return json({ sha: `blob-${++blob}` }, 201);
       }
@@ -66,8 +73,9 @@ describe("GitHubPullRequestClient", () => {
       baseBranch: "main",
       baseCommitSHA: "a".repeat(40),
       changes: [
-        { path: "README.md", content: "updated" },
+        { path: "scripts/build.sh", content: "updated" },
         { path: "src/index.ts", content: "export {};" },
+        { path: "run", content: "echo ok", executable: true },
         { path: "src/removed.ts", content: null },
       ],
       title: "Relay update",
@@ -80,14 +88,31 @@ describe("GitHubPullRequestClient", () => {
     expect(tree).toEqual({
       base_tree: "base-tree",
       tree: [
-        { path: "README.md", mode: "100644", type: "blob", sha: "blob-1" },
+        { path: "scripts/build.sh", mode: "100755", type: "blob", sha: "blob-1" },
         { path: "src/index.ts", mode: "100644", type: "blob", sha: "blob-2" },
+        { path: "run", mode: "100755", type: "blob", sha: "blob-3" },
         { path: "src/removed.ts", mode: "100644", type: "blob", sha: null },
       ],
     });
     const pull = requests.find((request) => request.url.endsWith("/pulls"))?.body;
     expect(pull).toMatchObject({ title: "Relay update", base: "main" });
     expect(z.string().parse(pull?.head)).toMatch(/^relay\/session-test--/);
+  });
+
+  it.each(["120000", "160000"])("rejects unsupported base mode %s before writing", async (mode) => {
+    const { fetcher, requests } = fakeGitHub({ baseMode: mode });
+    await expect(
+      new GitHubPullRequestClient("token", fetcher).publish(laterRevision),
+    ).rejects.toThrow("Unsupported Git mode");
+    expect(requests.every((request) => request.method === "GET")).toBe(true);
+  });
+
+  it("looks up an omitted executable in its subtree when the base tree is truncated", async () => {
+    const { fetcher, requests } = fakeGitHub({ truncated: true });
+    await new GitHubPullRequestClient("token", fetcher).publish(laterRevision);
+    expect(
+      requests.find((request) => request.url.endsWith("/git/trees"))?.body?.tree,
+    ).toMatchObject([{ path: "src/index.ts", mode: "100755" }]);
   });
 
   it("does not call GitHub when the room has no changes", async () => {
@@ -136,6 +161,13 @@ describe("GitHubPullRequestClient", () => {
 
       if (url.includes("/git/ref/heads/relay/existing")) {
         return json({ object: { sha: "old-head" } });
+      }
+
+      if (url.endsWith("/git/trees/base-tree?recursive=1")) {
+        return json({
+          truncated: false,
+          tree: [{ path: "scripts/build.sh", mode: "100755", sha: "script" }],
+        });
       }
 
       if (url.endsWith("/git/blobs")) {

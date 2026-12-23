@@ -186,6 +186,46 @@ describe("published workspace association", () => {
 });
 
 describe("RepositoryWorkspace checkpoint ownership", () => {
+  it("keeps the executable bit of an untracked sandbox file in the publication snapshot", async () => {
+    const database = sqliteStorage();
+
+    try {
+      database.sql.exec(
+        "CREATE TABLE relay_room (singleton INTEGER PRIMARY KEY, commit_sha TEXT, workspace_revision INTEGER); INSERT INTO relay_room VALUES(1,'base',1)",
+      );
+      const sandbox = new RailwayRoomSandbox(database, {});
+      vi.spyOn(sandbox, "configured", "get").mockReturnValue(true);
+      vi.spyOn(sandbox, "exec").mockImplementation((command) =>
+        Promise.resolve({
+          success: true,
+          exitCode: 0,
+          stderr: "",
+          truncated: false,
+          timedOut: false,
+          stdout: command.startsWith("git ls-files")
+            ? "run\0"
+            : command.includes("test -x")
+              ? "executable"
+              : "",
+        }),
+      );
+      vi.spyOn(sandbox, "readFile").mockResolvedValue("echo ok");
+      const workspace = new RepositoryWorkspace(database, {}, sandbox);
+      await workspace.syncSandboxChanges();
+      vi.spyOn(workspace, "ensureReady").mockResolvedValue({
+        repository: "owner/repo",
+        branch: "main",
+        commitSHA: "base",
+        directory: "/workspace",
+      });
+      expect((await workspace.pullRequestWorkspace()).changes).toEqual([
+        { path: "run", content: "echo ok", executable: true },
+      ]);
+    } finally {
+      database.close();
+    }
+  });
+
   it("does not overwrite newer edits if ownership changes during a sandbox read", async () => {
     const database = sqliteStorage();
     database.sql

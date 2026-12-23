@@ -24,7 +24,7 @@ type SqlColumnRow = { name: string };
 
 type SqlCountRow = { count: number };
 
-type WorkspaceChangeRow = { path: string; content: string; deleted: number };
+type WorkspaceChangeRow = { path: string; content: string; executable: number; deleted: number };
 
 type WorkspaceFile = { path: string; content: string };
 
@@ -329,6 +329,7 @@ export class RepositoryWorkspace {
         path TEXT PRIMARY KEY,
         original TEXT NOT NULL,
         content TEXT NOT NULL,
+        executable INTEGER NOT NULL DEFAULT 0,
         deleted INTEGER NOT NULL DEFAULT 0
       );
     `);
@@ -336,6 +337,12 @@ export class RepositoryWorkspace {
     const columns = this.storage.sql
       .exec<SqlColumnRow>("PRAGMA table_info(relay_workspace_changes)")
       .toArray();
+
+    if (!columns.some((column) => column.name === "executable")) {
+      this.storage.sql.exec(
+        "ALTER TABLE relay_workspace_changes ADD COLUMN executable INTEGER NOT NULL DEFAULT 0",
+      );
+    }
 
     if (!columns.some((column) => column.name === "deleted")) {
       this.storage.sql.exec(
@@ -431,11 +438,12 @@ export class RepositoryWorkspace {
 
     return this.storage.sql
       .exec<WorkspaceChangeRow>(
-        "SELECT path, content, deleted FROM relay_workspace_changes ORDER BY path",
+        "SELECT path, content, deleted, executable FROM relay_workspace_changes ORDER BY path",
       )
       .toArray()
       .map((change) => ({
         path: change.path,
+        executable: change.executable ? true : undefined,
         content: change.deleted ? null : change.content,
       }));
   }
@@ -451,7 +459,9 @@ export class RepositoryWorkspace {
     );
 
     for (const change of this.storage.sql
-      .exec<WorkspaceChangeRow>("SELECT path, content, deleted FROM relay_workspace_changes")
+      .exec<WorkspaceChangeRow>(
+        "SELECT path, content, deleted, executable FROM relay_workspace_changes",
+      )
       .toArray()) {
       if (change.deleted) {
         files.delete(change.path);
@@ -487,11 +497,12 @@ export class RepositoryWorkspace {
       .toArray()[0];
 
     this.storage.sql.exec(
-      "INSERT INTO relay_workspace_changes (path, original, content, deleted) VALUES (?, ?, ?, ?) ON CONFLICT(path) DO UPDATE SET content = excluded.content, deleted = excluded.deleted",
+      "INSERT INTO relay_workspace_changes (path, original, content, deleted, executable) VALUES (?, ?, ?, ?, ?) ON CONFLICT(path) DO UPDATE SET executable = excluded.executable, content = excluded.content, deleted = excluded.deleted",
       change.path,
       existing?.original ?? base?.content ?? "",
       change.content ?? "",
       change.content === null ? 1 : 0,
+      change.executable ? 1 : 0,
     );
   }
 
@@ -547,7 +558,7 @@ export class RepositoryWorkspace {
 
       // eslint-disable-next-line no-await-in-loop -- Validate and bound each file before reading the next file into memory.
       const regular = await this.sandbox.exec(
-        `test -f ${shellQuote(change.path)} && test ! -L ${shellQuote(change.path)}`,
+        `test -f ${shellQuote(change.path)} && test ! -L ${shellQuote(change.path)} && if test -x ${shellQuote(change.path)}; then printf executable; fi`,
         { cwd: WORKSPACE_DIRECTORY, timeout: 5_000 },
       );
 
@@ -564,7 +575,11 @@ export class RepositoryWorkspace {
         throw new Error("Workspace changes are too large");
       }
 
-      changes.push({ path: change.path, content: file });
+      changes.push({
+        path: change.path,
+        content: file,
+        executable: regular.stdout === "executable" ? true : undefined,
+      });
     }
 
     return parseWorkspaceChanges(changes);
@@ -591,6 +606,19 @@ export class RepositoryWorkspace {
       ensureFileSize(change.path, change.content);
       // eslint-disable-next-line no-await-in-loop -- Ordered writes preserve parent-path changes and stop at the first failure.
       await this.sandbox.writeFile(fullPath, change.content);
+
+      if (change.executable) {
+        // eslint-disable-next-line no-await-in-loop -- Restore permissions after the corresponding write succeeds.
+        const result = await this.sandbox.exec(`chmod +x -- ${shellQuote(fullPath)}`, {
+          timeout: 10000,
+        });
+
+        if (!result.success) {
+          throw new Error(
+            compactFailure(`Unable to restore permissions for ${change.path}`, result),
+          );
+        }
+      }
     }
   }
 }

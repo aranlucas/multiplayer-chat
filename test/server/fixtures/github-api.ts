@@ -10,6 +10,8 @@ export interface RecordedGitHubRequest {
 }
 
 interface FakeGitHubOptions {
+  baseMode?: string;
+  truncated?: boolean;
   /** State GitHub reports for pull request #42; undefined means the pull request is not found. */
   savedPullState?: "open" | "closed";
   /** Head of the saved `relay/existing` branch; undefined means the branch was deleted. */
@@ -17,7 +19,12 @@ interface FakeGitHubOptions {
 }
 
 /** An in-memory GitHub REST API for owner/repo with push access and a saved pull request #42. */
-export function fakeGitHub({ savedPullState, savedBranchHead }: FakeGitHubOptions = {}) {
+export function fakeGitHub({
+  savedPullState,
+  savedBranchHead,
+  baseMode = "100644",
+  truncated = false,
+}: FakeGitHubOptions = {}) {
   const requests: RecordedGitHubRequest[] = [];
 
   const fetcher = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
@@ -47,6 +54,19 @@ export function fakeGitHub({ savedPullState, savedBranchHead }: FakeGitHubOption
 
     if (method === "GET" && path === `/repos/owner/repo/git/commits/${BASE_COMMIT}`) {
       return json({ sha: BASE_COMMIT, tree: { sha: "base-tree" } });
+    }
+
+    if (path === "/repos/owner/repo/git/trees/base-tree") {
+      return json({
+        truncated,
+        tree: truncated
+          ? [{ path: "src", mode: "040000", sha: "src-tree" }]
+          : [{ path: "src/index.ts", mode: baseMode, sha: "file" }],
+      });
+    }
+
+    if (path === "/repos/owner/repo/git/trees/src-tree") {
+      return json({ truncated: false, tree: [{ path: "index.ts", mode: "100755", sha: "file" }] });
     }
 
     if (method === "POST" && path === "/repos/owner/repo/git/blobs") {
