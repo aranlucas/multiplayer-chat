@@ -89,13 +89,14 @@ export class WorkspaceShell {
       // The Workers clock stands still while code runs, so these counts, not the timeout, stop busy loops.
       executionLimitProfile: "hardened",
       executionLimits: {
-        maxExecutionTimeMs: timeout,
+        maxExecutionTimeMs: timeout + 1_000,
         maxOutputSize: 1_000_000,
         maxStringLength: 8_000_000,
         maxLiveBytes: MAX_FILESYSTEM_BYTES,
       },
     });
 
+    const started = Date.now();
     const deadline = new AbortController();
     // Cleared below: unlike AbortSignal.timeout, this cannot keep an idle room from hibernating.
     const timer = setTimeout(() => deadline.abort(), timeout);
@@ -111,7 +112,8 @@ export class WorkspaceShell {
       throw new Error("The command was interrupted. Its file changes were not saved.");
     }
 
-    if (deadline.signal.aborted) {
+    // just-bash can notice its own limit before the timer runs, and returns that as a normal result.
+    if (deadline.signal.aborted || Date.now() - started >= timeout) {
       throw new Error(
         `The command did not finish within ${timeout / 1_000} seconds. Its file changes were not saved.`,
       );

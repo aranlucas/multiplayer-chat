@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RepositoryWorkspace } from "@/server/workspace";
 import { WorkspaceShell } from "@/server/workspace-shell";
 import { sqliteStorage } from "@test/server/fixtures/sqlite-storage";
@@ -104,6 +104,30 @@ describe("WorkspaceShell", () => {
       "did not finish within 0.05 seconds",
     );
     expect(workspace.changes()).toEqual([]);
+  });
+
+  it("saves nothing when just-bash notices the time limit before the room does", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+
+    try {
+      // Time passes inside the command, before any timer gets a turn to run.
+      const slowFiles = new WorkspaceShell({
+        files: () => workspace.files(),
+        readFile: (path) => {
+          vi.setSystemTime(Date.now() + 60_000);
+
+          return workspace.readFile(path);
+        },
+        saveChanges: (changes) => workspace.saveChanges(changes),
+      });
+
+      await expect(slowFiles.exec("echo partial > new.txt; cat a.txt; echo done")).rejects.toThrow(
+        "did not finish within 30 seconds",
+      );
+      expect(workspace.changes()).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("stops an endless loop", async () => {
