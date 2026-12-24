@@ -272,6 +272,25 @@ describe("live room capabilities", () => {
     expect(runner.interrupt).toHaveBeenCalledWith("session-1");
   });
 
+  it("names the request it refused, even one it could not read", async () => {
+    const { room, database } = await liveRoom();
+    const owner = connected(maintainer);
+    const viewer = connected(contributor);
+    const decision = { type: "decision.create" as const, text: "Keep drafts" };
+
+    await send(room, owner.socket, { ...decision, sourceEventID: "gone", requestID: "bad-link" });
+    await send(room, owner.socket, { ...decision, text: " ", requestID: "blank" });
+    await send(room, viewer.socket, { ...decision, requestID: "not-allowed" });
+    await room.webSocketMessage(owner.socket, "not JSON");
+
+    const refusals = [...owner.messages, ...viewer.messages].map((message) =>
+      message.type === "error" ? message.requestID : message.type,
+    );
+
+    expect(refusals).toEqual(["bad-link", "blank", undefined, "not-allowed"]);
+    expect(database.sql.exec("SELECT id FROM relay_decisions").toArray()).toEqual([]);
+  });
+
   it("lets only maintainers resolve the agent's side effects", async () => {
     const { room, database } = await liveRoom();
     database.sql.exec(

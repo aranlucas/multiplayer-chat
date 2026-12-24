@@ -23,6 +23,33 @@ export class AgentRoom extends RelayRoom {
 
     return exists;
   }
+
+  /** The offline agent has no tools, so this prompt records what OpenCode stores for one call. */
+  override async webSocketMessage(...args: Parameters<RelayRoom["webSocketMessage"]>) {
+    const types = JSON.stringify(args[1]).includes("Edit the draft")
+      ? ["session.tool.called", "session.tool.success"]
+      : [];
+
+    // Stored first: whoever sees the prompt can reload and find them.
+    for (const type of types) {
+      const data = {
+        sessionID: "ses",
+        assistantMessageID: "msg",
+        callID: "call",
+        tool: "edit",
+        input: { path: "src/draft.ts" },
+      };
+
+      this.ctx.storage.sql.exec(
+        "INSERT INTO relay_events (id, kind, created_at, payload_json) VALUES (?, 'opencode', ?, ?)",
+        crypto.randomUUID(),
+        Date.now(),
+        JSON.stringify({ type: "raw", event: { type, data } }),
+      );
+    }
+
+    await super.webSocketMessage(...args);
+  }
 }
 
 export { default } from "../src/http-app";

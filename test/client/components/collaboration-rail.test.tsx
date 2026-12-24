@@ -1,7 +1,20 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { ImplementationBrief as Brief, PermissionRequest } from "@/shared/protocol";
+import type { DecisionForm } from "@/client/use-decision-form";
 import { CollaborationRail } from "@/client/components/collaboration-rail";
+
+const decisionForm: DecisionForm = {
+  open: false,
+  text: "",
+  rationale: "",
+  saving: false,
+  linked: false,
+  start: () => {},
+  cancel: () => {},
+  write: () => {},
+  save: () => {},
+};
 
 const brief: Brief = {
   objective: "Ship a plan review workflow",
@@ -36,7 +49,7 @@ describe("CollaborationRail", () => {
         decisions={[]}
         onSelectEvent={() => {}}
         onUpdateBrief={() => true}
-        onDecision={() => true}
+        decisionForm={decisionForm}
         onStartReview={() => true}
         onReviewComment={() => true}
         onResolveReview={() => true}

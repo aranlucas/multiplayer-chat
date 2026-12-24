@@ -12,6 +12,7 @@ import {
   X,
 } from "lucide-react";
 import { useState, type FormEvent } from "react";
+import type { DecisionForm } from "../use-decision-form";
 import type { ImplementationBrief as Brief, RoomDecision } from "../../shared/protocol";
 import { formatTime } from "../event-display";
 import { keyedTextItems } from "../keyed-text-items";
@@ -30,10 +31,9 @@ interface ImplementationBriefProps {
   brief: Brief;
   decisions: RoomDecision[];
   canEdit: boolean;
-  selectedEventID?: string;
+  decisionForm: DecisionForm;
   onSelectEvent?: (id: string) => void;
   onUpdate: (brief: Pick<Brief, "objective" | "constraints" | "validation">) => boolean;
-  onDecision: (text: string, rationale?: string, sourceEventID?: string) => boolean;
   onStartReview: () => boolean;
   onReviewComment: (text: string) => boolean;
   onResolveReview: (outcome: "approved" | "changes_requested", comment?: string) => boolean;
@@ -44,10 +44,9 @@ export function ImplementationBrief({
   brief,
   decisions,
   canEdit,
-  selectedEventID,
+  decisionForm,
   onSelectEvent,
   onUpdate,
-  onDecision,
   onStartReview,
   onReviewComment,
   onResolveReview,
@@ -167,64 +166,53 @@ export function ImplementationBrief({
       <Decisions
         decisions={decisions}
         canEdit={canEdit}
-        selectedEventID={selectedEventID}
+        form={decisionForm}
         onSelectEvent={onSelectEvent}
-        onDecision={onDecision}
       />
     </section>
   );
 }
 
-function Decisions({
-  decisions,
-  canEdit,
-  selectedEventID,
-  onSelectEvent,
-  onDecision,
-}: Pick<
+interface DecisionsProps extends Pick<
   ImplementationBriefProps,
-  "decisions" | "canEdit" | "selectedEventID" | "onSelectEvent" | "onDecision"
->) {
-  const [addingDecision, setAddingDecision] = useState(false);
-  const [decision, setDecision] = useState("");
-  const [rationale, setRationale] = useState("");
+  "decisions" | "canEdit" | "onSelectEvent"
+> {
+  form: DecisionForm;
+}
 
+function Decisions({ decisions, canEdit, form, onSelectEvent }: DecisionsProps) {
   function saveDecision(event: FormEvent) {
     event.preventDefault();
-
-    if (onDecision(decision.trim(), rationale.trim() || undefined, selectedEventID)) {
-      setDecision("");
-      setRationale("");
-      setAddingDecision(false);
-    }
+    form.save();
   }
 
   return (
     <>
       <div className="decision-heading">
         <strong>Decisions</strong>
-        {canEdit && !addingDecision ? (
-          <button type="button" onClick={() => setAddingDecision(true)}>
+        {canEdit && !form.open ? (
+          <button type="button" onClick={form.start}>
             <Plus size={13} /> Record
           </button>
         ) : null}
       </div>
 
-      {addingDecision ? (
+      {form.open ? (
         <form className="decision-form" onSubmit={saveDecision}>
           <button
             className="decision-close"
             type="button"
             aria-label="Cancel decision"
-            onClick={() => setAddingDecision(false)}
+            onClick={form.cancel}
           >
             <X size={14} />
           </button>
           <label>
             Decision
             <textarea
-              value={decision}
-              onChange={(event) => setDecision(event.target.value)}
+              value={form.text}
+              onChange={(event) => form.write({ text: event.target.value })}
+              readOnly={form.saving}
               maxLength={2_000}
               required
             />
@@ -232,18 +220,24 @@ function Decisions({
           <label>
             Why? <small>Optional</small>
             <textarea
-              value={rationale}
-              onChange={(event) => setRationale(event.target.value)}
+              value={form.rationale}
+              onChange={(event) => form.write({ rationale: event.target.value })}
+              readOnly={form.saving}
               maxLength={4_000}
             />
           </label>
-          {selectedEventID ? (
+          {form.linked ? (
             <span className="decision-link-note">
               <Link2 size={12} /> Linked to selected timeline event
             </span>
           ) : null}
-          <button className="decision-save" type="submit">
-            Record decision
+          {form.error ? (
+            <span className="review-error" role="alert">
+              {form.error}
+            </span>
+          ) : null}
+          <button className="decision-save" type="submit" disabled={form.saving}>
+            {form.saving ? "Recording…" : "Record decision"}
           </button>
         </form>
       ) : null}
