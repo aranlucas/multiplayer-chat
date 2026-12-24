@@ -8,6 +8,8 @@ import type { TimelineEvent } from "../shared/protocol";
 export interface RoomEvent extends TimelineEvent {
   /** The newest stored event merged into this row, when it is not the first one. */
   through?: EventMark;
+  /** The room's own IDs for the events in this row, when the row's ID is not one of them. */
+  storedIDs?: string[];
 }
 
 export interface EventMark {
@@ -23,6 +25,31 @@ function laterMark(existing: RoomEvent, incoming: RoomEvent): EventMark | undefi
   const mark = eventMark(incoming);
 
   return mark.seq > eventMark(existing).seq ? mark : existing.through;
+}
+
+/** A snapshot's events carry the IDs they are stored under, whatever the room's age. */
+export function snapshotRows(events: TimelineEvent[]): RoomEvent[] {
+  return coalesceTimelineEvents(events.map((event) => ({ ...event, storedIDs: [event.id] })));
+}
+
+/** The ID the room knows a row by. Absent when that row is not loaded. */
+export function storedEventID(events: RoomEvent[], rowID: string | undefined): string | undefined {
+  const row = events.find((event) => event.id === rowID);
+
+  return row?.storedIDs?.[0] ?? row?.id;
+}
+
+/** The row showing a stored event, which may have been merged into it. */
+export function rowContaining(events: RoomEvent[], storedID: string): RoomEvent | undefined {
+  return events.find((event) => (event.storedIDs ?? [event.id]).includes(storedID));
+}
+
+function mergeStoredIDs(
+  existing: RoomEvent | undefined,
+  event: RoomEvent,
+  liveID = event.id,
+): string[] {
+  return [...new Set([...(existing?.storedIDs ?? []), ...(event.storedIDs ?? [liveID])])];
 }
 
 const STREAM_TYPES = new Set(["session.reasoning.delta", "session.text.delta"]);
@@ -108,6 +135,7 @@ function mergeFormLifecycle(
   const merged: RoomEvent = {
     ...(existing ?? event),
     id: `form:${id}`,
+    storedIDs: mergeStoredIDs(existing, event),
     payload: {
       type: "raw",
       event: {
@@ -160,7 +188,10 @@ function mergeToolLifecycle(
     input: parsedInput,
   };
 
-  const merged = toolEvent(existing ?? event, key, finalType, mergedData);
+  const merged = {
+    ...toolEvent(existing ?? event, key, finalType, mergedData),
+    storedIDs: mergeStoredIDs(existing, event),
+  };
 
   if (existingIndex === undefined) {
     tools.set(key, result.length);
@@ -228,7 +259,9 @@ function mergeStream(
     }
 
     streams.set(key, result.length);
-    result.push(streamEvent(event, key, type, data, text, streaming));
+    // A live fragment has an ID of its own, but the room stores the part under the shared key.
+    const storedIDs = mergeStoredIDs(undefined, event, key);
+    result.push(streamEvent({ ...event, storedIDs }, key, type, data, text, streaming));
 
     return;
   }
@@ -242,7 +275,11 @@ function mergeStream(
 
   const existingData = asRecord(existingRaw.data);
   result[index] = streamEvent(
-    { ...existing, through: laterMark(existing, event) },
+    {
+      ...existing,
+      through: laterMark(existing, event),
+      storedIDs: mergeStoredIDs(existing, event, key),
+    },
     key,
     type,
     data,

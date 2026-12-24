@@ -7,7 +7,7 @@ import {
 } from "../shared/protocol";
 import { textValue } from "../shared/text-value";
 import { WORKSPACE_DIRECTORY } from "../shared/workspace-change";
-import { eventMark, type RoomEvent } from "./coalesce-events";
+import { eventMark, rowContaining, type RoomEvent } from "./coalesce-events";
 import { displayEvent } from "./event-display";
 import type { RoomState } from "./use-room";
 
@@ -223,7 +223,6 @@ export function summarizeWaiting(source: CatchUpSource, since?: SeenMark): Catch
 }
 
 function summarizeDecisions(source: CatchUpSource, since: SeenMark | undefined) {
-  const loaded = new Set(source.events.map((event) => event.id));
   const recorded = new Map<string, RoomEvent>();
 
   for (const event of source.events) {
@@ -238,9 +237,9 @@ function summarizeDecisions(source: CatchUpSource, since: SeenMark | undefined) 
 
   const lines = records.map((decision): CatchUpLine => {
     // The event someone linked explains a decision better than the act of recording it.
-    const eventID = [decision.sourceEventID, recorded.get(decision.id)?.id].find(
-      (id) => id !== undefined && loaded.has(id),
-    );
+    const linked = decision.sourceEventID
+      ? rowContaining(source.events, decision.sourceEventID)
+      : undefined;
 
     return {
       key: `decision:${decision.id}`,
@@ -248,7 +247,7 @@ function summarizeDecisions(source: CatchUpSource, since: SeenMark | undefined) 
       detail: [`Recorded by ${decision.actor.name}`, decision.rationale]
         .filter(Boolean)
         .join(" · "),
-      eventID,
+      eventID: (linked ?? recorded.get(decision.id))?.id,
     };
   });
 

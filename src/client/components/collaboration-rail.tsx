@@ -11,6 +11,7 @@ import type {
 } from "../../shared/protocol";
 import { formatTime } from "../event-display";
 import { PermissionCard } from "./permission-card";
+import type { DecisionForm } from "../use-decision-form";
 import { ImplementationBrief as ImplementationBriefPanel } from "./implementation-brief";
 
 interface CollaborationRailProps {
@@ -22,12 +23,11 @@ interface CollaborationRailProps {
   onReply: (id: string, reply: "once" | "reject") => void;
   brief: ImplementationBrief;
   decisions: RoomDecision[];
-  selectedEventID?: string;
+  decisionForm: DecisionForm;
   onSelectEvent: (id: string) => void;
   onUpdateBrief: (
     brief: Pick<ImplementationBrief, "objective" | "constraints" | "validation">,
   ) => boolean;
-  onDecision: (text: string, rationale?: string, sourceEventID?: string) => boolean;
   onStartReview: () => boolean;
   onReviewComment: (text: string) => boolean;
   onResolveReview: (outcome: "approved" | "changes_requested", comment?: string) => boolean;
@@ -42,10 +42,9 @@ export function CollaborationRail({
   onReply,
   brief,
   decisions,
-  selectedEventID,
+  decisionForm,
   onSelectEvent,
   onUpdateBrief,
-  onDecision,
   onStartReview,
   onReviewComment,
   onResolveReview,
@@ -56,10 +55,9 @@ export function CollaborationRail({
         brief={brief}
         decisions={decisions}
         canEdit={canApprove}
-        selectedEventID={selectedEventID}
+        decisionForm={decisionForm}
         onSelectEvent={onSelectEvent}
         onUpdate={onUpdateBrief}
-        onDecision={onDecision}
         onStartReview={onStartReview}
         onReviewComment={onReviewComment}
         onResolveReview={onResolveReview}

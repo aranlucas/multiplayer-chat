@@ -6,6 +6,8 @@ import type { Participant, QueuedPrompt } from "../shared/protocol";
 import { useState } from "react";
 import { useRoom, type RoomState } from "./use-room";
 import { useGitHub } from "./use-github";
+import { rowContaining, storedEventID } from "./coalesce-events";
+import { useDecisionForm } from "./use-decision-form";
 import { useStartThread } from "./use-start-thread";
 import type { RelayBootstrap } from "./room-bootstrap";
 import { ActivityRail } from "./components/activity-rail";
@@ -108,6 +110,15 @@ function RoomSession({
     storageKey: seenStorageKey(controlOrigin, roomID, identity.id),
     handedOff: bootstrap.resumeState !== undefined,
   });
+
+  const decisionForm = useDecisionForm(
+    actions.createDecision,
+    storedEventID(state.events, selectedID),
+  );
+
+  function selectSource(eventID: string) {
+    setSelectedID(rowContaining(state.events, eventID)?.id ?? eventID);
+  }
 
   const [revealRequest, setRevealRequest] = useState(0);
 
@@ -234,13 +245,12 @@ function RoomSession({
             brief={state.brief}
             decisions={state.decisions}
             canEdit={canManage}
-            selectedEventID={selectedID}
+            decisionForm={decisionForm}
             onSelectEvent={(id) => {
-              setSelectedID(id);
+              selectSource(id);
               setMobileTab("transcript");
             }}
             onUpdate={actions.updateBrief}
-            onDecision={actions.createDecision}
             onStartReview={actions.startBriefReview}
             onReviewComment={actions.commentOnBrief}
             onResolveReview={actions.resolveBriefReview}
@@ -289,10 +299,9 @@ function RoomSession({
         onReply={reply}
         brief={state.brief}
         decisions={state.decisions}
-        selectedEventID={selectedID}
-        onSelectEvent={setSelectedID}
+        decisionForm={decisionForm}
+        onSelectEvent={selectSource}
         onUpdateBrief={actions.updateBrief}
-        onDecision={actions.createDecision}
         onStartReview={actions.startBriefReview}
         onReviewComment={actions.commentOnBrief}
         onResolveReview={actions.resolveBriefReview}
