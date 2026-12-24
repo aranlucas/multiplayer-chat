@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { draftStorageKey } from "@/client/draft-storage";
 import { readSeen, seenStorageKey } from "@/client/catch-up-session";
-import { createThread, resolveRelayBootstrap } from "@/client/room-bootstrap";
+import { createThread, resolveRelayBootstrap, signOut } from "@/client/room-bootstrap";
 
 type StorageEntry = [key: string, value: string];
 
@@ -195,5 +195,32 @@ describe("starting a thread", () => {
       "https://relay-multiplayer-agent.aranlucas.workers.dev/",
     );
     expect(fetcher).not.toHaveBeenCalled();
+  });
+});
+
+describe("signing out", () => {
+  it("ends the Relay session and returns to the front page", async () => {
+    const fetcher = vi.fn().mockResolvedValue(Response.json({ success: true }));
+    vi.stubGlobal("fetch", fetcher);
+    const navigate = vi.fn();
+
+    await signOut(navigate);
+
+    expect(fetcher).toHaveBeenCalledWith(
+      "/api/auth/logout",
+      expect.objectContaining({ method: "POST" }),
+    );
+    expect(navigate).toHaveBeenCalledExactlyOnceWith("/");
+  });
+
+  it("stays put and explains when the session could not be ended", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(Response.json({ error: "Try again" }, { status: 503 })),
+    );
+    const navigate = vi.fn();
+
+    await expect(signOut(navigate)).rejects.toThrow("Try again");
+    expect(navigate).not.toHaveBeenCalled();
   });
 });

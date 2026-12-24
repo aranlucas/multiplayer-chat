@@ -9,7 +9,7 @@ import { useGitHub } from "./use-github";
 import { rowContaining, storedEventID } from "./coalesce-events";
 import { useDecisionForm } from "./use-decision-form";
 import { useStartThread } from "./use-start-thread";
-import type { RelayBootstrap } from "./room-bootstrap";
+import { signOut, type RelayBootstrap } from "./room-bootstrap";
 import { ActivityRail } from "./components/activity-rail";
 import { CollaborationRail } from "./components/collaboration-rail";
 import { CatchUpPanel } from "./components/catch-up-panel";
@@ -139,11 +139,23 @@ function RoomSession({
   });
 
   const thread = useStartThread(controlOrigin);
+  const [signOutError, setSignOutError] = useState<string>();
   const { transitioning } = handoff;
   const pendingPermission = state.permissions.find((permission) => permission.status === "pending");
   // The server decides what this connection may do; until it says so, offer nothing.
   const canManage = state.viewer?.canManage ?? false;
   const canPrompt = state.viewer?.canPrompt ?? false;
+
+  // Guests have no session, and only Relay's own origin can end one.
+  const canSignOut =
+    controlOrigin === window.location.origin &&
+    state.viewer?.participant.id.startsWith("sidequest:") === true;
+
+  function endSession() {
+    signOut().catch((cause: unknown) => {
+      setSignOutError(cause instanceof Error ? cause.message : "Unable to sign out");
+    });
+  }
 
   function reply(id: string, response: "once" | "reject") {
     actions.reply(id, response);
@@ -202,6 +214,7 @@ function RoomSession({
         }}
         onNewThread={thread.start}
         onPause={actions.pause}
+        onSignOut={canSignOut ? endSession : undefined}
         canConfigure={canManage}
         canPublish={canManage}
         canPause={canPrompt}
@@ -306,9 +319,9 @@ function RoomSession({
         onReviewComment={actions.commentOnBrief}
         onResolveReview={actions.resolveBriefReview}
       />
-      {state.error || github.state.error || thread.error ? (
+      {state.error || github.state.error || thread.error || signOutError ? (
         <div role="alert" className="error-toast">
-          {state.error ?? github.state.error ?? thread.error}
+          {state.error ?? github.state.error ?? thread.error ?? signOutError}
         </div>
       ) : null}
       {handoff.error ? (

@@ -161,6 +161,30 @@ afterEach(() => {
   window.history.replaceState(null, "", "/");
 });
 
+const signOutButton = () => screen.queryByRole("button", { name: "Sign out" });
+
+describe("sign-out", () => {
+  const relayBootstrap = { ...bootstrap, controlOrigin: window.location.origin };
+
+  it("is offered to a signed-in person on Relay itself", () => {
+    harness.roomState.viewer = {
+      ...maintainerView,
+      participant: { ...maintainerView.participant, id: "sidequest:person" },
+    };
+    render(<App bootstrap={relayBootstrap} dependencies={dependencies} />);
+    expect(signOutButton()).not.toBeNull();
+  });
+
+  it("is not offered to a guest, who has no session", () => {
+    harness.roomState.viewer = {
+      ...maintainerView,
+      participant: { ...maintainerView.participant, id: "guest:person" },
+    };
+    render(<App bootstrap={relayBootstrap} dependencies={dependencies} />);
+    expect(signOutButton()).toBeNull();
+  });
+});
+
 describe("GitHub publication", () => {
   it("never publishes on its own, however the room changes", () => {
     const { rerender } = renderApp();
