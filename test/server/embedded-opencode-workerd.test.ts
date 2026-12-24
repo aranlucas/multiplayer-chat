@@ -33,12 +33,11 @@ describe("installed OpenCode Workerd SDK", () => {
     }
   }, 20_000);
 
-  it("sends ZeroRouter untraced requests and lists its auto model", async () => {
+  it("sends ZeroRouter requests and lists its auto model", async () => {
     expect(await run("/zerorouter")).toMatchObject({
       url: "https://zerorouter.fly.dev/v1/chat/completions",
       headers: {
         authorization: "Bearer zerorouter-test-key",
-        "x-zerorouter-omit-trace": "1",
       },
     });
 
