@@ -32,7 +32,7 @@ const productionConfig = defineConfig({
       RELAY_PREVIEW_WORKER_NAME: bindings.text(workerName),
       OPENCODE_MODEL: bindings.text("zerorouter/auto"),
       OPENCODE_MODEL_ALLOWLIST: bindings.text("zerorouter/auto"),
-      RAILWAY_ENVIRONMENT_ID: bindings.text("795c1abd-ce4f-41f8-aa26-e7da9c55cc4f"),
+      RAILWAY_ENVIRONMENT_ID: bindings.text("3b54bdba-5201-4a7a-8aaa-7bed41205a93"),
       RAILWAY_SANDBOX_REGION: bindings.text("us-west2"),
       RAILWAY_SANDBOX_IDLE_TIMEOUT_MINUTES: bindings.text("120"),
       GITHUB_OAUTH_CLIENT_ID: bindings.text("Ov23li43DfrritRncWry"),
