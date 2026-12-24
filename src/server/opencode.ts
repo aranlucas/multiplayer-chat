@@ -14,7 +14,8 @@ import {
 export interface RoomEnv
   extends SharedAuthEnv, GitHubOAuthEnv, RailwaySandboxEnv, AIGatewayEnv, CloudflarePreviewEnv {
   OPENCODE_MODE: "simulation" | "live";
-  OPENCODE_PROVIDER: "opencode-zen" | "openrouter" | "cloudflare-workers-ai";
+  OPENCODE_PROVIDER: "zerorouter" | "opencode-zen" | "openrouter" | "cloudflare-workers-ai";
+  ZEROROUTER_API_KEY?: string;
   OPENCODE_ZEN_API_KEY?: string;
   OPENROUTER_API_KEY?: string;
   CLOUDFLARE_ACCOUNT_ID: string;
@@ -37,6 +38,13 @@ const MUSE_SPARK_MODEL = "opencode/muse-spark-1.2-contributor-free";
 
 const MUSE_SPARK_MODEL_NAME = "Muse Spark 1.2 Contributor Free";
 
+const ZEROROUTER_AUTO_MODEL = "zerorouter/auto";
+
+const ZEROROUTER_AUTO_MODEL_NAME = "ZeroRouter Auto";
+
+// ZeroRouter reports this context window for `auto`, whichever model it picks.
+const ZEROROUTER_AUTO_CONTEXT = 209_715;
+
 const OPENROUTER_NEMOTRON_MODEL = "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free";
 
 const OPENROUTER_NEMOTRON_MODEL_NAME = "NVIDIA Nemotron 3 Ultra (free)";
@@ -46,6 +54,7 @@ type OpenCodeConfigurationEnv = Pick<
   | "OPENCODE_PROVIDER"
   | "OPENCODE_MODEL"
   | "OPENCODE_MODEL_ALLOWLIST"
+  | "ZEROROUTER_API_KEY"
   | "OPENCODE_ZEN_API_KEY"
   | "OPENROUTER_API_KEY"
   | "CLOUDFLARE_API_TOKEN"
@@ -62,6 +71,16 @@ export function openCodeModelAllowlist(env: Pick<WorkerEnv, "OPENCODE_MODEL_ALLO
     .filter((model, index, models) => Boolean(model) && models.indexOf(model) === index);
 }
 
+/** A room keeps its chosen model only while the deployment still allows it. */
+export function roomOpenCodeModel(
+  env: Pick<WorkerEnv, "OPENCODE_MODEL" | "OPENCODE_MODEL_ALLOWLIST">,
+  stored: string | null,
+): string {
+  const allowlist = openCodeModelAllowlist(env);
+
+  return stored && (!allowlist.length || allowlist.includes(stored)) ? stored : env.OPENCODE_MODEL;
+}
+
 export function configuredOpenCodeModels(
   env: RoomEnv,
   fallback = env.OPENCODE_MODEL,
@@ -71,11 +90,13 @@ export function configuredOpenCodeModels(
   return (allowlist.length ? allowlist : [fallback]).map((model) => ({
     id: model,
     name:
-      model === OPENROUTER_NEMOTRON_MODEL
-        ? OPENROUTER_NEMOTRON_MODEL_NAME
-        : model === MUSE_SPARK_MODEL
-          ? MUSE_SPARK_MODEL_NAME
-          : modelDisplayName(model),
+      model === ZEROROUTER_AUTO_MODEL
+        ? ZEROROUTER_AUTO_MODEL_NAME
+        : model === OPENROUTER_NEMOTRON_MODEL
+          ? OPENROUTER_NEMOTRON_MODEL_NAME
+          : model === MUSE_SPARK_MODEL
+            ? MUSE_SPARK_MODEL_NAME
+            : modelDisplayName(model),
     providerID: model.split("/", 1)[0] || "unknown",
     free: model.endsWith("-free") || model.endsWith(":free") || model === "opencode/big-pickle",
   }));
@@ -96,6 +117,10 @@ export function liveOpenCodeConfigurationError(env: RoomEnv): string | undefined
 
   if (!env.RAILWAY_TOKEN && !env.RAILWAY_API_TOKEN) {
     return "A Railway project or API token is not configured.";
+  }
+
+  if (env.OPENCODE_PROVIDER === "zerorouter" && !env.ZEROROUTER_API_KEY) {
+    return "The ZeroRouter API key is not configured.";
   }
 
   if (env.OPENCODE_PROVIDER === "opencode-zen" && !env.OPENCODE_ZEN_API_KEY) {
@@ -120,6 +145,23 @@ export function openCodeConfiguration(
   const [modelProvider] = env.OPENCODE_MODEL.split("/", 1);
 
   const providers: Record<string, ProviderConfiguration> = {};
+
+  if (env.OPENCODE_PROVIDER === "zerorouter" && env.ZEROROUTER_API_KEY) {
+    providers[modelProvider] = {
+      name: "ZeroRouter",
+      package: "@opencode/ai/providers/openai-compatible",
+      settings: { apiKey: env.ZEROROUTER_API_KEY, baseURL: "https://zerorouter.fly.dev/v1" },
+      // Rooms hold private repository code, so keep it out of ZeroRouter's traces.
+      headers: { "x-zerorouter-omit-trace": "1" },
+      models: {
+        auto: {
+          name: ZEROROUTER_AUTO_MODEL_NAME,
+          capabilities: { tools: true, input: ["text", "image"], output: ["text"] },
+          limit: { context: ZEROROUTER_AUTO_CONTEXT },
+        },
+      },
+    };
+  }
 
   if (env.OPENCODE_PROVIDER === "opencode-zen" && env.OPENCODE_ZEN_API_KEY) {
     providers[modelProvider] = {

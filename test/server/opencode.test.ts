@@ -5,6 +5,7 @@ import {
   liveOpenCodeConfigurationError,
   openCodeConfiguration,
   openCodeModelAllowlist,
+  roomOpenCodeModel,
   type RoomEnv,
 } from "@/server/opencode";
 
@@ -44,6 +45,35 @@ describe("hasLiveOpenCode", () => {
     expect(liveOpenCodeConfigurationError(openRouterEnv)).toBe(
       "The OpenRouter API key is not configured.",
     );
+  });
+
+  it("requires the configured ZeroRouter API key", () => {
+    const zeroRouterEnv = env({
+      OPENCODE_PROVIDER: "zerorouter",
+      OPENCODE_MODEL: "zerorouter/auto",
+      OPENROUTER_API_KEY: "openrouter-test-key",
+    });
+
+    expect(liveOpenCodeConfigurationError(zeroRouterEnv)).toBe(
+      "The ZeroRouter API key is not configured.",
+    );
+    expect(hasLiveOpenCode({ ...zeroRouterEnv, ZEROROUTER_API_KEY: "zerorouter-test-key" })).toBe(
+      true,
+    );
+  });
+
+  it("moves rooms off a model the deployment no longer allows", () => {
+    const current = {
+      OPENCODE_MODEL: "zerorouter/auto",
+      OPENCODE_MODEL_ALLOWLIST: "zerorouter/auto,zerorouter/other",
+    };
+
+    expect(roomOpenCodeModel(current, "openrouter/openai/gpt-4.1")).toBe("zerorouter/auto");
+    expect(roomOpenCodeModel(current, "zerorouter/other")).toBe("zerorouter/other");
+    expect(roomOpenCodeModel(current, null)).toBe("zerorouter/auto");
+    expect(
+      roomOpenCodeModel({ OPENCODE_MODEL: "zerorouter/auto" }, "openrouter/openai/gpt-4.1"),
+    ).toBe("openrouter/openai/gpt-4.1");
   });
 
   it("keeps simulation mode offline", () => {
