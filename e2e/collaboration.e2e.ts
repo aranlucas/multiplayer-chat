@@ -161,15 +161,15 @@ test("a decision links to the agent's tool call the maintainer selected, for eve
   browser,
   screen,
 }) => {
-  const toolRow = browser.locator(".activity-row").filter({ hasText: "src/draft.ts" }).last();
+  const toolRow = browser.locator(".activity-row").filter({ hasText: "src/draft.ts" });
   const selected = browser.locator(".transcript-event.is-selected");
   const source = screen.getByRole("button", "View source");
 
   await app.open("/?name=Alice");
   await screen.getByRole("button", "Start a thread").first().tap();
-  await screen.getByLabel("Ask or steer the agent").fill("Edit src/draft.ts");
+  await screen.getByLabel("Ask or steer the agent").fill("Edit the draft");
   await browser.keyboard.press("Enter");
-  await expect(browser.locator(".transcript-event").first()).toContainText("Edit src/draft.ts");
+  await expect(browser.locator(".transcript-event").first()).toContainText("Edit the draft");
   await browser.reload();
   await expect(toolRow).toContainText("edit");
   await toolRow.tap();

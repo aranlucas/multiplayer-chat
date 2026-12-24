@@ -26,13 +26,12 @@ export class AgentRoom extends RelayRoom {
 
   /** The offline agent has no tools, so this prompt records what OpenCode stores for one call. */
   override async webSocketMessage(...args: Parameters<RelayRoom["webSocketMessage"]>) {
-    await super.webSocketMessage(...args);
+    const types = JSON.stringify(args[1]).includes("Edit the draft")
+      ? ["session.tool.called", "session.tool.success"]
+      : [];
 
-    if (!JSON.stringify(args[1]).includes("Edit src/draft.ts")) {
-      return;
-    }
-
-    for (const type of ["session.tool.called", "session.tool.success"]) {
+    // Stored first: whoever sees the prompt can reload and find them.
+    for (const type of types) {
       const data = {
         sessionID: "ses",
         assistantMessageID: "msg",
@@ -48,6 +47,8 @@ export class AgentRoom extends RelayRoom {
         JSON.stringify({ type: "raw", event: { type, data } }),
       );
     }
+
+    await super.webSocketMessage(...args);
   }
 }
 
