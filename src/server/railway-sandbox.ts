@@ -10,13 +10,18 @@ import {
   type SandboxFileEntry,
 } from "railway";
 
+const SANDBOX_REGION = "us-west2";
+
+/** A sleeping sandbox keeps its files but stops its processes. */
+const SLEEP_AFTER_IDLE_MINUTES = 10;
+
+const DESTROY_AFTER_IDLE_MINUTES = 120;
+
 export interface RailwaySandboxEnv {
   RAILWAY_TOKEN?: string;
   RAILWAY_API_TOKEN?: string;
   RAILWAY_ENVIRONMENT_ID?: string;
   RAILWAY_SANDBOX_CHECKPOINT?: string;
-  RAILWAY_SANDBOX_REGION?: string;
-  RAILWAY_SANDBOX_IDLE_TIMEOUT_MINUTES?: string;
 }
 
 interface SandboxCommandResult extends ExecResult {
@@ -318,23 +323,15 @@ function clientOptions(env: RailwaySandboxEnv) {
 
 const railwayFetch: typeof fetch = (input, init) => fetch(input, init);
 
-function createOptions(env: RailwaySandboxEnv) {
-  const options: ReturnType<typeof clientOptions> & SandboxCreateSettings = {
+function createOptions(
+  env: RailwaySandboxEnv,
+): ReturnType<typeof clientOptions> & SandboxCreateSettings {
+  return {
     ...clientOptions(env),
-    destroyAfterIdleMinutes: idleTimeoutMinutes(env.RAILWAY_SANDBOX_IDLE_TIMEOUT_MINUTES),
+    region: SANDBOX_REGION,
+    sleepAfterIdleMinutes: SLEEP_AFTER_IDLE_MINUTES,
+    destroyAfterIdleMinutes: DESTROY_AFTER_IDLE_MINUTES,
   };
-
-  if (options.destroyAfterIdleMinutes > 10) {
-    options.sleepAfterIdleMinutes = 10;
-  }
-
-  const region = env.RAILWAY_SANDBOX_REGION?.trim();
-
-  if (region) {
-    options.region = region;
-  }
-
-  return options;
 }
 
 function execOptions(options: SandboxCommandOptions) {
@@ -363,18 +360,4 @@ function mergeInterruptedResult(
 
 function timeoutSeconds(milliseconds: number | undefined): number | undefined {
   return milliseconds === undefined ? undefined : Math.max(1, Math.ceil(milliseconds / 1_000));
-}
-
-function idleTimeoutMinutes(value: string | undefined): number {
-  if (!value) {
-    return 120;
-  }
-
-  const parsed = Number(value);
-
-  if (!Number.isInteger(parsed) || parsed < 1 || parsed > 120) {
-    throw new Error("RAILWAY_SANDBOX_IDLE_TIMEOUT_MINUTES must be between 1 and 120");
-  }
-
-  return parsed;
 }

@@ -25,13 +25,13 @@ pnpm dev
 
 `pnpm dev` checks [.env.schema](.env.schema) with [Varlock](https://varlock.dev) and gets the development secrets from the `/multiplayer-chat` folder of our self-hosted Infisical, using a login in the macOS Keychain (set up in the homelab repo). Without that login, start with `NO_INFISICAL=true pnpm dev`. Values in the environment or an ignored `.env.local` win. Unset Worker variables keep their values from `cloudflare.config.ts`.
 
-Open **https://relay-multiplayer-agent.localhost** and choose **Start a thread**. [Portless](https://github.com/vercel-labs/portless) may ask for `sudo` on first run to bind port 443 and trust a local certificate. The defaults use `simulation` mode, which needs no credentials and gives signed-out guests maintainer controls.
+Open **https://relay-multiplayer-agent.localhost** and choose **Start a thread**. [Portless](https://github.com/vercel-labs/portless) may ask for `sudo` on first run to bind port 443 and trust a local certificate. The defaults use `simulation` mode, which needs no credentials. Signed-out guests get maintainer controls unless `AUTH_CLIENT_ID` is set; with it, starting a thread needs sign-in (see Live mode). `NO_INFISICAL=true pnpm dev` skips sign-in.
 
 Run `pnpm check` for the CI checks. On a fresh Linux machine, first run `pnpm exec e2e-web install chromium --with-deps`.
 
 ## Live mode
 
-Set `OPENCODE_MODE=live`, a provider key, a Railway token, and `RAILWAY_ENVIRONMENT_ID`; `.env.schema` lists the options. Sandboxes sleep after 10 idle minutes, which keeps files but stops processes, and are destroyed after `RAILWAY_SANDBOX_IDLE_TIMEOUT_MINUTES` (120 by default).
+Set `OPENCODE_MODE=live`, a provider key, a Railway token, and `RAILWAY_ENVIRONMENT_ID`; `.env.schema` lists the options. Sandboxes sleep after 10 idle minutes, which keeps files but stops processes, and are destroyed after 120.
 
 ZeroRouter, the production provider, keeps a trace of each request, including room messages and code. Cloudflare AI Gateway logs exclude prompt and response bodies unless `CLOUDFLARE_AI_GATEWAY_LOG_PAYLOADS=true`.
 
@@ -39,7 +39,7 @@ Live mode, and simulation with Railway, require everyone to sign in with a share
 
 1. At [Create client](https://auth.aranlucas.workers.dev/account/operator), register a confidential web client per environment with HTTP Basic, authorization code, PKCE S256, scopes `openid profile email`, no post-logout URL, and callback `<origin>/api/auth/callback/sidequest`. Loopback URLs are not allowed, so local sign-in needs an HTTPS tunnel or staging domain.
 2. Create a D1 database named `relay-auth`, bound as `AUTH_DB`. Set `RELAY_AUTH_DATABASE_ID` to its ID in the build environment and run `pnpm exec cf d1 migrations apply "$RELAY_AUTH_DATABASE_ID"`. Locally, export a separate UUID for both the migration and dev server, and add `--local --persist-to .cloudflare/state`.
-3. Set the secrets `AUTH_CLIENT_ID`, `AUTH_CLIENT_SECRET`, `BETTER_AUTH_SECRET` (random, at least 32 bytes), and `RELAY_MAINTAINER_SUBS`, the comma-separated user IDs that may start and maintain live rooms. Locally, add them to Infisical or `.env.local`, set `BETTER_AUTH_URL` to the registered origin, and set `RELAY_SIMULATION_GUEST_ROLE=` (empty).
+3. Set the secrets `AUTH_CLIENT_ID`, `AUTH_CLIENT_SECRET`, `BETTER_AUTH_SECRET` (random, at least 32 bytes), and `RELAY_MAINTAINER_SUBS`, the comma-separated user IDs that may start and maintain live rooms. Locally, add them to Infisical or `.env.local`, and set `BETTER_AUTH_URL` to the registered origin.
 4. To publish pull requests, set `GITHUB_OAUTH_CLIENT_ID`, `GITHUB_OAUTH_CLIENT_SECRET`, and `GITHUB_SESSION_SECRET`.
 
 ## Deploy
