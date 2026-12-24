@@ -61,6 +61,16 @@ const STREAM_BOUNDARIES = new Set([
   "session.text.ended",
 ]);
 
+// Rows this module has already merged. Passing one through unchanged keeps its identity, so a
+// streamed token only re-renders the row it belongs to.
+const mergedRows = new WeakSet<RoomEvent>();
+
+function mergedRow(row: RoomEvent): RoomEvent {
+  mergedRows.add(row);
+
+  return row;
+}
+
 export function coalesceTimelineEvents(events: RoomEvent[]): RoomEvent[] {
   const result: RoomEvent[] = [];
   const streams = new Map<string, number>();
@@ -127,6 +137,14 @@ function mergeFormLifecycle(
   const incomingForm = asRecord(data.form);
   const id = textValue(incomingForm.id ?? data.id ?? event.id);
   const existingIndex = forms.get(id);
+
+  if (existingIndex === undefined && mergedRows.has(event)) {
+    forms.set(id, result.length);
+    result.push(event);
+
+    return;
+  }
+
   const existing = existingIndex === undefined ? undefined : result[existingIndex];
   const existingRaw = existing ? rawEvent(existing) : undefined;
   const existingData = asRecord(existingRaw?.data);
@@ -148,12 +166,14 @@ function mergeFormLifecycle(
 
   if (existingIndex === undefined) {
     forms.set(id, result.length);
-    result.push(merged);
+    result.push(mergedRow(merged));
 
     return;
   }
 
-  result[existingIndex] = existing ? { ...merged, through: laterMark(existing, event) } : merged;
+  result[existingIndex] = mergedRow(
+    existing ? { ...merged, through: laterMark(existing, event) } : merged,
+  );
 }
 
 function mergeToolLifecycle(
@@ -165,6 +185,14 @@ function mergeToolLifecycle(
 ) {
   const key = toolKey(event, data);
   const existingIndex = tools.get(key);
+
+  if (existingIndex === undefined && mergedRows.has(event)) {
+    tools.set(key, result.length);
+    result.push(event);
+
+    return;
+  }
+
   const existing = existingIndex === undefined ? undefined : result[existingIndex];
   const existingRaw = existing ? rawEvent(existing) : undefined;
   const existingData = asRecord(existingRaw?.data);
@@ -195,12 +223,14 @@ function mergeToolLifecycle(
 
   if (existingIndex === undefined) {
     tools.set(key, result.length);
-    result.push(merged);
+    result.push(mergedRow(merged));
 
     return;
   }
 
-  result[existingIndex] = existing ? { ...merged, through: laterMark(existing, event) } : merged;
+  result[existingIndex] = mergedRow(
+    existing ? { ...merged, through: laterMark(existing, event) } : merged,
+  );
 }
 
 function toolEvent(source: RoomEvent, key: string, type: string, data: JsonRecord): RoomEvent {
@@ -259,6 +289,13 @@ function mergeStream(
     }
 
     streams.set(key, result.length);
+
+    if (mergedRows.has(event)) {
+      result.push(event);
+
+      return;
+    }
+
     // A live fragment has an ID of its own, but the room stores the part under the shared key.
     const storedIDs = mergeStoredIDs(undefined, event, key);
     result.push(streamEvent({ ...event, storedIDs }, key, type, data, text, streaming));
@@ -298,7 +335,7 @@ function streamEvent(
 ): RoomEvent {
   const raw = rawEvent(source) ?? {};
 
-  return {
+  return mergedRow({
     ...source,
     id: key,
     payload: {
@@ -309,7 +346,7 @@ function streamEvent(
         data: { ...data, delta: text, streaming },
       },
     },
-  };
+  });
 }
 
 function rawEvent(event: TimelineEvent): JsonRecord | undefined {

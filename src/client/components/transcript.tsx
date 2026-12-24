@@ -11,7 +11,7 @@ import {
   Terminal,
   UserRound,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import type { PermissionRequest, TimelineEvent } from "../../shared/protocol";
 import { displayEvent, formatTime, type DisplayEvent } from "../event-display";
 import { PermissionCard } from "./permission-card";
@@ -103,7 +103,8 @@ export function Transcript({
   );
 }
 
-function TranscriptEvent({
+// A streamed token changes one row; the rest of the history must not render again.
+const TranscriptEvent = memo(function TranscriptEvent({
   event,
   selected,
   elementRef,
@@ -136,7 +137,7 @@ function TranscriptEvent({
       )}
     </div>
   );
-}
+});
 
 const eventIcons = {
   tool: Terminal,
