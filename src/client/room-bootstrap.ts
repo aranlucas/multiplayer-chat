@@ -145,3 +145,16 @@ function safeOrigin(value: string): string {
 
   return url.origin;
 }
+
+/** Ends the Relay session only; the shared Sidequest account may stay signed in. */
+export async function signOut(
+  navigate = (url: string) => window.location.assign(url),
+): Promise<void> {
+  const response = await fetch("/api/auth/logout", { method: "POST", credentials: "same-origin" });
+
+  if (!response.ok) {
+    throw await responseError(response, "Unable to sign out");
+  }
+
+  navigate("/");
+}

@@ -6,6 +6,7 @@ import {
   GitBranch,
   GitPullRequest,
   LoaderCircle,
+  LogOut,
   MessageSquarePlus,
   Pause,
   Share2,
@@ -32,6 +33,8 @@ interface HeaderProps {
   onPullRequest: () => void;
   onNewThread: () => void;
   onPause: () => void;
+  /** Absent when this connection has no Relay session to end. */
+  onSignOut?: () => void;
   canConfigure: boolean;
   /** Maintainers publish; each push is an explicit click with their own GitHub account. */
   canPublish: boolean;
@@ -53,6 +56,7 @@ export function Header({
   onPullRequest,
   onNewThread,
   onPause,
+  onSignOut,
   canConfigure,
   canPublish,
   canPause,
@@ -195,6 +199,17 @@ export function Header({
         <Pause size={16} />
         <span>Pause agent</span>
       </button>
+      {onSignOut ? (
+        <button
+          className="header-button"
+          type="button"
+          aria-label="Sign out"
+          title="Sign out"
+          onClick={onSignOut}
+        >
+          <LogOut size={16} aria-hidden />
+        </button>
+      ) : null}
     </header>
   );
 }
