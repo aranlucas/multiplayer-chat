@@ -11,5 +11,10 @@
     "noEmit": true,
     "types": ["node"]
   },
-  "include": ["cloudflare.config.ts", "preview/cloudflare.config.ts", "e2e/cloudflare.config.ts"]
+  "include": [
+    "cloudflare.config.ts",
+    "preview/cloudflare.config.ts",
+    "e2e/cloudflare.config.ts",
+    "test/config"
+  ]
 }

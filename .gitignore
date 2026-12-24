@@ -3,6 +3,8 @@ dist
 dist-preview
 .wrangler
 .dev.vars
+.env.local
+.env.*.local
 .runner.env
 .runner-token
 .github-oauth-secret
