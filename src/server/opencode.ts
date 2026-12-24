@@ -151,8 +151,6 @@ export function openCodeConfiguration(
       name: "ZeroRouter",
       package: "@opencode/ai/providers/openai-compatible",
       settings: { apiKey: env.ZEROROUTER_API_KEY, baseURL: "https://zerorouter.fly.dev/v1" },
-      // Rooms hold private repository code, so keep it out of ZeroRouter's traces.
-      headers: { "x-zerorouter-omit-trace": "1" },
       models: {
         auto: {
           name: ZEROROUTER_AUTO_MODEL_NAME,

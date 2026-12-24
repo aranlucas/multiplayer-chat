@@ -47,7 +47,7 @@ Public GitHub sign-in is gone. Every live participant needs a shared account. In
 3. Set Worker secrets `AUTH_CLIENT_ID`, `AUTH_CLIENT_SECRET`, a fresh random `BETTER_AUTH_SECRET` (at least 32 bytes), and comma-separated `RELAY_MAINTAINER_SUBS`. The configured `BETTER_AUTH_URL` is the production origin. For local sign-in set these in `.dev.vars`, override the URL with the registered HTTPS origin and remove `RELAY_SIMULATION_GUEST_ROLE`. POST `/api/auth/logout` from the same origin to end the Relay session.
 4. Keep `GITHUB_OAUTH_CLIENT_ID`, `GITHUB_OAUTH_CLIENT_SECRET` and `GITHUB_SESSION_SECRET` for publishing. Maintainers reconnect GitHub after signing in. Old GitHub cookies confer no access.
 
-Production uses [ZeroRouter](https://zerorouter.fly.dev) (`OPENCODE_PROVIDER=zerorouter`, model `zerorouter/auto`), which picks an available model for each request. Requests ask ZeroRouter not to keep traces.
+Production uses [ZeroRouter](https://zerorouter.fly.dev) (`OPENCODE_PROVIDER=zerorouter`, model `zerorouter/auto`), which picks an available model for each request. ZeroRouter keeps a trace of each request, including room messages and code.
 
 OpenRouter can optionally run through [Cloudflare AI Gateway](https://developers.cloudflare.com/ai-gateway/usage/providers/openrouter/). Set `CLOUDFLARE_AI_GATEWAY_ID` to an existing gateway slug and `CLOUDFLARE_ACCOUNT_ID` to its account ID; keep `OPENROUTER_API_KEY` and the `openrouter/` model IDs. For an authenticated gateway, also provide `CLOUDFLARE_AI_GATEWAY_TOKEN` as a secret with gateway Run permission. The example variables document these options. Invalid gateway configuration is reported by `/api/health` and rejected at runner initialization.
 
