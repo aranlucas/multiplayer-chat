@@ -24,11 +24,11 @@ it("pnpm dev uses the simulation mode Varlock loads instead of the deployed live
 });
 
 it("pnpm dev keeps deployed values for variables Varlock leaves unset", () => {
-  expect(process.env.RAILWAY_SANDBOX_REGION).toBeUndefined();
+  expect(process.env.OPENCODE_PROVIDER).toBeUndefined();
 
-  expect(workerEnv("development").RAILWAY_SANDBOX_REGION).toEqual({
+  expect(workerEnv("development").OPENCODE_PROVIDER).toEqual({
     type: "text",
-    value: "us-west2",
+    value: "zerorouter",
   });
 });
 

@@ -31,7 +31,7 @@ Run `pnpm check` for the CI checks. On a fresh Linux machine, first run `pnpm ex
 
 ## Live mode
 
-Set `OPENCODE_MODE=live`, a provider key, a Railway token, and `RAILWAY_ENVIRONMENT_ID`; `.env.schema` lists the options. Sandboxes sleep after 10 idle minutes, which keeps files but stops processes, and are destroyed after `RAILWAY_SANDBOX_IDLE_TIMEOUT_MINUTES` (120 by default).
+Set `OPENCODE_MODE=live`, a provider key, a Railway token, and `RAILWAY_ENVIRONMENT_ID`; `.env.schema` lists the options. Sandboxes sleep after 10 idle minutes, which keeps files but stops processes, and are destroyed after 120.
 
 ZeroRouter, the production provider, keeps a trace of each request, including room messages and code. Cloudflare AI Gateway logs exclude prompt and response bodies unless `CLOUDFLARE_AI_GATEWAY_LOG_PAYLOADS=true`.
 

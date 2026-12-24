@@ -57,7 +57,11 @@ describe("RailwayRoomSandbox.exec", () => {
     const first = room();
     await Promise.all([first.get(), first.get()]);
     expect(factory.create).toHaveBeenCalledWith(
-      expect.objectContaining({ sleepAfterIdleMinutes: 10, destroyAfterIdleMinutes: 120 }),
+      expect.objectContaining({
+        region: "us-west2",
+        sleepAfterIdleMinutes: 10,
+        destroyAfterIdleMinutes: 120,
+      }),
     );
     sandbox.status = "SLEEPING";
     await expect(room().exec("ls")).resolves.toMatchObject({ stdout: "README.md\n" });
