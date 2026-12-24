@@ -69,4 +69,4 @@ pw close; kill $(cat $OUT/app.pid)
 
 ## Report
 
-Give each step you ran, the output that proves it, console errors, and the file paths in `$OUT`. Say that these were not verified, because they need credentials and a deployed site: real agent replies, sign-in, Railway workspaces, GitHub publishing and preview handoff. If the server failed, quote `$OUT/app.log`.
+Give each step you ran, the output that proves it, console errors, and the file paths in `$OUT`. Say that these were not verified, because they need credentials and a deployed site: real agent replies, sign-in, GitHub publishing and preview handoff. If the server failed, quote `$OUT/app.log`.

@@ -33,6 +33,16 @@ describe("installed OpenCode Workerd SDK", () => {
     }
   }, 20_000);
 
+  it("offers the model only the file tools and shell that run in the room", async () => {
+    const { tools } = await run("/gateway");
+
+    // OpenCode's own versions of these need a local disk and processes, which a Worker lacks.
+    expect(tools).toEqual(
+      expect.arrayContaining(["edit", "glob", "grep", "read", "shell", "write"]),
+    );
+    expect(tools).not.toContain("patch");
+  }, 20_000);
+
   it("sends ZeroRouter requests and lists its auto model", async () => {
     expect(await run("/zerorouter")).toMatchObject({
       url: "https://zerorouter.fly.dev/v1/chat/completions",

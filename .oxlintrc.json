@@ -73,8 +73,6 @@
         "test/server/agent-room-turn.test.ts",
         "test/server/embedded-opencode.test.ts",
         "src/server/embedded-opencode.ts",
-        "test/server/railway-sandbox.test.ts",
-        "test/server/railway-tools.test.ts",
         "src/server/session-title.ts",
         "src/shared/protocol.ts"
       ],

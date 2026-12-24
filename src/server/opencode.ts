@@ -3,7 +3,6 @@ import type { OpenCodeWorkerd } from "@opencode/sdk/workerd";
 import type { OpenCodeModelOption } from "../shared/protocol";
 import type { SharedAuthEnv } from "./shared-auth";
 import type { GitHubOAuthEnv } from "./github-auth";
-import type { RailwaySandboxEnv } from "./railway-sandbox";
 import type { CloudflarePreviewEnv } from "./cloudflare-preview";
 import {
   aiGatewayConfigurationError,
@@ -11,8 +10,7 @@ import {
   type AIGatewayEnv,
 } from "./ai-gateway";
 
-export interface RoomEnv
-  extends SharedAuthEnv, GitHubOAuthEnv, RailwaySandboxEnv, AIGatewayEnv, CloudflarePreviewEnv {
+export interface RoomEnv extends SharedAuthEnv, GitHubOAuthEnv, AIGatewayEnv, CloudflarePreviewEnv {
   OPENCODE_MODE: "simulation" | "live";
   OPENCODE_PROVIDER: "zerorouter" | "opencode-zen" | "openrouter" | "cloudflare-workers-ai";
   ZEROROUTER_API_KEY?: string;
@@ -109,14 +107,6 @@ export function hasLiveOpenCode(env: RoomEnv) {
 export function liveOpenCodeConfigurationError(env: RoomEnv): string | undefined {
   if (env.OPENCODE_MODE !== "live") {
     return undefined;
-  }
-
-  if (!env.RAILWAY_ENVIRONMENT_ID) {
-    return "The Railway environment ID is not configured.";
-  }
-
-  if (!env.RAILWAY_TOKEN && !env.RAILWAY_API_TOKEN) {
-    return "A Railway project or API token is not configured.";
   }
 
   if (env.OPENCODE_PROVIDER === "zerorouter" && !env.ZEROROUTER_API_KEY) {

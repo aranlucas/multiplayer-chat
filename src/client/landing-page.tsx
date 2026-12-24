@@ -80,8 +80,8 @@ export function LandingPage() {
               <div>
                 <dt>Repository</dt>
                 <dd>
-                  Shell and file tools use a persistent, isolated Railway workspace. Review the
-                  changes together, in the room that made them.
+                  The agent reads, searches and edits a copy of the repository that lives with the
+                  room. Review the changes together, in the room that made them.
                 </dd>
               </div>
             </dl>
@@ -106,12 +106,12 @@ export function LandingPage() {
             <dl>
               <div>
                 <dt>Request</dt>
-                <dd>Run the authentication tests</dd>
+                <dd>Update the session check</dd>
               </div>
               <div>
                 <dt>Scope</dt>
                 <dd>
-                  <code>pnpm test -- auth</code>
+                  <code>src/auth/session.ts</code>
                 </dd>
               </div>
               <div>
@@ -233,7 +233,7 @@ function RunningOrder() {
           </div>
           <div className="running-content">
             <h2>The current turn</h2>
-            <p>Update the validation. Run the tests. Share the diff.</p>
+            <p>Update the validation. Check the callers. Share the diff.</p>
             {delivery === "steer" ? (
               <p className="running-instruction" key="steer">
                 {instruction}

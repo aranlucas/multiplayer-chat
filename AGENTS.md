@@ -1,6 +1,6 @@
 # Working on Relay
 
-- Verify with `pnpm check` (about 40 seconds with Chromium installed). It excludes live OpenCode, Railway, authentication, GitHub publication and deployed previews.
+- Verify with `pnpm check` (about 40 seconds with Chromium installed). It excludes live OpenCode, authentication, GitHub publication and deployed previews.
 - Fix the cause of lint failures. Do not weaken the policy, add blanket suppressions, or introduce `any`, `as never` or double casts. Keep unavoidable external-data assertions at a named boundary and validate untrusted input at runtime with `zod`. Existing test doubles are not a pattern for production code.
 - Handle rejected promises where work starts; `void` does not handle rejection. UI event handlers must surface failures or call an operation that does.
 - Do not restart network operations on unrelated room snapshots or draft edits.

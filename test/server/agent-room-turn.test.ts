@@ -92,8 +92,6 @@ async function createRoom(mode: "live" | "simulation" = "live") {
     OPENCODE_PROVIDER: "opencode-zen",
     OPENCODE_MODEL: "opencode/test-model",
     OPENCODE_ZEN_API_KEY: "mock-only",
-    RAILWAY_ENVIRONMENT_ID: "mock-only",
-    RAILWAY_TOKEN: "mock-only",
   };
 
   const room = new AgentRoomCore(context, env, mode === "live" ? { runner: execution } : {});

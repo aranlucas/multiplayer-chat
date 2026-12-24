@@ -1,8 +1,11 @@
 import { env, exports } from "cloudflare:workers";
-import { evictDurableObject } from "cloudflare:test";
+import { evictDurableObject, runInDurableObject } from "cloudflare:test";
 import { afterAll, describe, expect, inject, it } from "vitest";
 import { z } from "zod";
+import { RepositoryWorkspace } from "@/server/workspace";
+import { WorkspaceShell } from "@/server/workspace-shell";
 import { sessionCookie } from "./fixtures/sign-in";
+import { importedWorkspace } from "./fixtures/workspace";
 import { parseServerMessage, type ClientMessage, type ServerMessage } from "@/shared/protocol";
 
 describe("room Durable Object runtime", () => {
@@ -319,6 +322,25 @@ describe("room Durable Object runtime", () => {
     expect(foreign.status).toBe(403);
     expect(foreign.headers.get("Access-Control-Allow-Origin")).toBeNull();
     expect((await preflight("http://localhost")).status).toBe(204);
+  });
+});
+
+it("runs the agent's shell in the Durable Object and keeps its edits after eviction", async () => {
+  const stub = env.AGENT_ROOMS.getByName("shell-runtime");
+
+  await runInDurableObject(stub, async (_room, { storage }) => {
+    const shell = new WorkspaceShell(importedWorkspace(storage, { "src/a.ts": "const a = 1;\n" }));
+
+    expect(await shell.exec("rg --files | xargs sed -i 's/1/2/' && cat src/a.ts")).toEqual({
+      exitCode: 0,
+      stderr: "",
+      stdout: "const a = 2;\n",
+    });
+    expect((await shell.exec("while true; do :; done")).exitCode).not.toBe(0);
+  });
+  await evictDurableObject(stub);
+  await runInDurableObject(stub, (_room, { storage }) => {
+    expect(new RepositoryWorkspace(storage).readFile("src/a.ts")).toBe("const a = 2;\n");
   });
 });
 
