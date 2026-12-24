@@ -25,6 +25,7 @@ const harness = (() => {
     models: [],
     participants: [],
     events: [],
+    olderEvents: false,
     permissions: [],
     queue: [],
     brief: {
@@ -37,6 +38,7 @@ const harness = (() => {
     },
     decisions: [],
     connection: "connected" as const,
+    synced: true,
   };
 
   const githubState: ReturnType<AppDependencies["useGitHub"]>["state"] = {

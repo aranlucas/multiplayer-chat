@@ -1,3 +1,4 @@
+import { seenStorageKey, writeSeen } from "./catch-up-session";
 import { draftStorageKey, writeDraft } from "./draft-storage";
 import { responseError } from "./response-error";
 import { handoffClientStateSchema, type HandoffClientState } from "../shared/handoff";
@@ -101,6 +102,14 @@ export async function resolveRelayBootstrap(): Promise<RelayBootstrap> {
     !writeDraft(draftStorageKey(controlOrigin, roomID, result.participant.id), draft);
 
   rememberClientState(roomID, result.clientState);
+
+  if (result.clientState?.seen) {
+    writeSeen(
+      seenStorageKey(controlOrigin, roomID, result.participant.id),
+      result.clientState.seen,
+    );
+  }
+
   window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}`);
 
   return {

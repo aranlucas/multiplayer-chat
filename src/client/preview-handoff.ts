@@ -6,7 +6,7 @@ import type { HandoffClientState, HandoffParticipant } from "../shared/handoff";
 interface HandoffSnapshot {
   participant: HandoffParticipant;
   clientState: Required<Pick<HandoffClientState, "draft" | "mobileTab">> &
-    Pick<HandoffClientState, "selectedID">;
+    Pick<HandoffClientState, "selectedID" | "seen">;
 }
 
 export interface HandoffTarget {

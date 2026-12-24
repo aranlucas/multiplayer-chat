@@ -5,6 +5,7 @@ import { StrictMode } from "react";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { RoomRevision } from "@/shared/protocol";
+import { seenStorageKey, writeSeen } from "@/client/catch-up-session";
 import { usePreviewHandoff } from "@/client/use-preview-handoff";
 
 const revision: RoomRevision = {
@@ -32,6 +33,7 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   sessionStorage.clear();
+  localStorage.clear();
 });
 
 describe("preview handoff", () => {
@@ -44,6 +46,11 @@ describe("preview handoff", () => {
 
     const fetcher = vi.fn<typeof fetch>().mockReturnValue(response);
     vi.stubGlobal("fetch", fetcher);
+
+    writeSeen(seenStorageKey(options.controlOrigin, options.roomID, options.identity.id), {
+      seq: 7,
+      at: 70,
+    });
 
     const { result, rerender } = renderHook(usePreviewHandoff, {
       initialProps: options,
@@ -63,6 +70,7 @@ describe("preview handoff", () => {
         draft: options.draft,
         selectedID: options.selectedID,
         mobileTab: "brief",
+        seen: { seq: 7, at: 70 },
       },
     });
     await act(async () => {

@@ -4,6 +4,27 @@ import { jsonRecord, jsonValueSchema, type JsonRecord, type JsonValue } from "..
 import { textValue } from "../shared/text-value";
 import type { TimelineEvent } from "../shared/protocol";
 
+/** A transcript row. Rows merged from several stored events keep the first one's position. */
+export interface RoomEvent extends TimelineEvent {
+  /** The newest stored event merged into this row, when it is not the first one. */
+  through?: EventMark;
+}
+
+export interface EventMark {
+  seq: number;
+  at: number;
+}
+
+export function eventMark(event: RoomEvent): EventMark {
+  return event.through ?? { seq: event.seq, at: event.createdAt };
+}
+
+function laterMark(existing: RoomEvent, incoming: RoomEvent): EventMark | undefined {
+  const mark = eventMark(incoming);
+
+  return mark.seq > eventMark(existing).seq ? mark : existing.through;
+}
+
 const STREAM_TYPES = new Set(["session.reasoning.delta", "session.text.delta"]);
 
 const STREAM_BOUNDARIES = new Set([
@@ -13,8 +34,8 @@ const STREAM_BOUNDARIES = new Set([
   "session.text.ended",
 ]);
 
-export function coalesceTimelineEvents(events: TimelineEvent[]): TimelineEvent[] {
-  const result: TimelineEvent[] = [];
+export function coalesceTimelineEvents(events: RoomEvent[]): RoomEvent[] {
+  const result: RoomEvent[] = [];
   const streams = new Map<string, number>();
   const tools = new Map<string, number>();
   const forms = new Map<string, number>();
@@ -70,9 +91,9 @@ export function coalesceTimelineEvents(events: TimelineEvent[]): TimelineEvent[]
 }
 
 function mergeFormLifecycle(
-  result: TimelineEvent[],
+  result: RoomEvent[],
   forms: Map<string, number>,
-  event: TimelineEvent,
+  event: RoomEvent,
   type: string,
   data: JsonRecord,
 ) {
@@ -84,7 +105,7 @@ function mergeFormLifecycle(
   const existingData = asRecord(existingRaw?.data);
   const form = Object.keys(incomingForm).length > 0 ? incomingForm : existingData.form;
 
-  const merged: TimelineEvent = {
+  const merged: RoomEvent = {
     ...(existing ?? event),
     id: `form:${id}`,
     payload: {
@@ -104,13 +125,13 @@ function mergeFormLifecycle(
     return;
   }
 
-  result[existingIndex] = merged;
+  result[existingIndex] = existing ? { ...merged, through: laterMark(existing, event) } : merged;
 }
 
 function mergeToolLifecycle(
-  result: TimelineEvent[],
+  result: RoomEvent[],
   tools: Map<string, number>,
-  event: TimelineEvent,
+  event: RoomEvent,
   type: string,
   data: JsonRecord,
 ) {
@@ -148,15 +169,10 @@ function mergeToolLifecycle(
     return;
   }
 
-  result[existingIndex] = merged;
+  result[existingIndex] = existing ? { ...merged, through: laterMark(existing, event) } : merged;
 }
 
-function toolEvent(
-  source: TimelineEvent,
-  key: string,
-  type: string,
-  data: JsonRecord,
-): TimelineEvent {
+function toolEvent(source: RoomEvent, key: string, type: string, data: JsonRecord): RoomEvent {
   const raw = rawEvent(source) ?? {};
 
   return {
@@ -169,7 +185,7 @@ function toolEvent(
   };
 }
 
-function toolKey(event: TimelineEvent, data: JsonRecord): string {
+function toolKey(event: RoomEvent, data: JsonRecord): string {
   return [
     data.sessionID ?? "session",
     data.assistantMessageID ?? "message",
@@ -194,9 +210,9 @@ function parseToolInput(value: JsonValue | undefined): JsonValue | undefined {
 }
 
 function mergeStream(
-  result: TimelineEvent[],
+  result: RoomEvent[],
   streams: Map<string, number>,
-  event: TimelineEvent,
+  event: RoomEvent,
   type: string,
   data: JsonRecord,
   text: string,
@@ -226,7 +242,7 @@ function mergeStream(
 
   const existingData = asRecord(existingRaw.data);
   result[index] = streamEvent(
-    existing,
+    { ...existing, through: laterMark(existing, event) },
     key,
     type,
     data,
@@ -236,13 +252,13 @@ function mergeStream(
 }
 
 function streamEvent(
-  source: TimelineEvent,
+  source: RoomEvent,
   key: string,
   type: string,
   data: JsonRecord,
   text: string,
   streaming: boolean,
-): TimelineEvent {
+): RoomEvent {
   const raw = rawEvent(source) ?? {};
 
   return {

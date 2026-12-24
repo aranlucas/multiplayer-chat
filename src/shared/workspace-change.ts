@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+export const WORKSPACE_DIRECTORY = "/workspace/repository";
+
 export interface WorkspaceChange {
   path: string;
   content: string | null;

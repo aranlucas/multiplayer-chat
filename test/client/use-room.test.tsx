@@ -75,3 +75,71 @@ it("ignores late events from the previous room and cancels pending reconnects on
   vi.runAllTimers();
   expect(sockets).toHaveLength(2);
 });
+
+it("is in sync only once the connection's own snapshot arrives, and knows if history was cut", () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("WebSocket", RoomSocket);
+  const { result } = renderHook(() => useRoom("busy-room", identity));
+
+  function receiveSnapshot(socket: RoomSocket, firstSeq: number) {
+    act(() => {
+      socket.dispatchEvent(new Event("open"));
+    });
+    expect(result.current.state).toMatchObject({ connection: "connected", synced: false });
+
+    const events = Array.from({ length: 500 }, (_, index) => ({
+      seq: firstSeq + index,
+      id: `event-${firstSeq + index}`,
+      kind: "system",
+      createdAt: 1,
+      payload: { type: "note" },
+    }));
+
+    const { models, participants, permissions, queue, brief, decisions } = result.current.state;
+
+    const room = {
+      id: "busy-room",
+      title: "Busy",
+      titleAuto: true,
+      repository: "owner/repo",
+      branch: "main",
+      workspaceStatus: "ready",
+      agentStatus: "idle",
+      model: "model",
+      workspaceRevision: 0,
+      publishedWorkspaceRevision: 0,
+      autoPublishConfigured: false,
+    };
+
+    act(() => {
+      socket.dispatchEvent(
+        new MessageEvent("message", {
+          data: JSON.stringify({
+            type: "snapshot",
+            room,
+            models,
+            participants,
+            events,
+            permissions,
+            queue,
+            brief,
+            decisions,
+          }),
+        }),
+      );
+    });
+  }
+
+  receiveSnapshot(sockets[0], 1);
+  expect(result.current.state).toMatchObject({ synced: true, olderEvents: false });
+
+  act(() => {
+    sockets[0].dispatchEvent(new Event("close"));
+  });
+  expect(result.current.state.synced).toBe(false);
+  act(() => {
+    vi.runAllTimers();
+  });
+  receiveSnapshot(sockets[1], 2);
+  expect(result.current.state).toMatchObject({ synced: true, olderEvents: true });
+});

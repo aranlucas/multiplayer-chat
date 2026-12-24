@@ -1,4 +1,6 @@
 import { avatarStyle } from "./avatar-style";
+import { seenStorageKey } from "./catch-up-session";
+import { useCatchUp } from "./use-catch-up";
 import { usePreviewHandoff } from "./use-preview-handoff";
 import type { Participant, QueuedPrompt } from "../shared/protocol";
 import { useState } from "react";
@@ -8,6 +10,8 @@ import { useStartThread } from "./use-start-thread";
 import type { RelayBootstrap } from "./room-bootstrap";
 import { ActivityRail } from "./components/activity-rail";
 import { CollaborationRail } from "./components/collaboration-rail";
+import { CatchUpPanel } from "./components/catch-up-panel";
+import { CatchUpToggle } from "./components/catch-up-toggle";
 import { Composer } from "./components/composer";
 import { Header } from "./components/header";
 import { MobileTabs } from "./components/mobile-tabs";
@@ -97,6 +101,20 @@ function RoomSession({
   function changeDraft(text: string) {
     setDraft(text);
     setDraftStorageFailed(!writeDraft(draftKey, text));
+  }
+
+  // Before the handoff: it carries what this person has seen, including the event that starts it.
+  const catchUp = useCatchUp(state, {
+    storageKey: seenStorageKey(controlOrigin, roomID, identity.id),
+    handedOff: bootstrap.resumeState !== undefined,
+  });
+
+  const [revealRequest, setRevealRequest] = useState(0);
+
+  function revealEvent(id: string) {
+    setSelectedID(id);
+    setMobileTab("transcript");
+    setRevealRequest((count) => count + 1);
   }
 
   const handoff = dependencies.usePreviewHandoff({
@@ -189,10 +207,28 @@ function RoomSession({
         participants={state.participants.length}
         queued={state.queue.length}
         decisions={state.decisions.length}
-        onChange={setMobileTab}
+        onChange={(tab) => {
+          catchUp.leave();
+          setMobileTab(tab);
+        }}
+        catchUp={catchUp.tabToggle}
       />
-      <ActivityRail events={state.events} selectedID={selectedID} onSelect={setSelectedID} />
+      <ActivityRail
+        events={state.events}
+        selectedID={selectedID}
+        onSelect={setSelectedID}
+        action={<CatchUpToggle {...catchUp.railToggle} />}
+      />
       <main id="room-content" tabIndex={-1} className={`main-column mobile-tab-${mobileTab}`}>
+        {catchUp.panel ? (
+          <CatchUpPanel
+            {...catchUp.panel}
+            onSelect={(id) => {
+              revealEvent(id);
+              catchUp.makeRoom();
+            }}
+          />
+        ) : null}
         {mobileTab === "brief" ? (
           <ImplementationBrief
             brief={state.brief}
@@ -218,6 +254,7 @@ function RoomSession({
           <Transcript
             events={state.events}
             selectedID={selectedID}
+            revealRequest={revealRequest}
             pendingPermission={pendingPermission}
             canApprove={canManage}
             onReply={reply}
