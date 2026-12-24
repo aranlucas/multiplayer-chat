@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { draftStorageKey } from "@/client/draft-storage";
+import { readSeen, seenStorageKey } from "@/client/catch-up-session";
 import { createThread, resolveRelayBootstrap } from "@/client/room-bootstrap";
 
 type StorageEntry = [key: string, value: string];
@@ -30,7 +31,12 @@ function enterHandoff(participant: typeof alice, draft: string) {
       new Response(
         JSON.stringify({
           participant,
-          clientState: { draft, selectedID: "shared-event", mobileTab: "brief" },
+          clientState: {
+            draft,
+            selectedID: "shared-event",
+            mobileTab: "brief",
+            seen: { seq: 4, at: 40 },
+          },
         }),
       ),
     ),
@@ -52,6 +58,10 @@ it("persists transferred client state on the destination before a reload", async
   );
   expect(sessionStorage.getItem(`relay:${roomID}:selected`)).toBe("shared-event");
   expect(sessionStorage.getItem(`relay:${roomID}:mobile-tab`)).toBe("brief");
+  expect(readSeen(seenStorageKey(result.controlOrigin, roomID, alice.id))).toEqual({
+    seq: 4,
+    at: 40,
+  });
   expect((await resolveRelayBootstrap()).identity).toEqual(alice);
 });
 

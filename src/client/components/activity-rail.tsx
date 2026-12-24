@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { textOrFallback } from "../../shared/text-fallback";
 import {
   Bot,
@@ -15,13 +16,16 @@ interface ActivityRailProps {
   events: TimelineEvent[];
   selectedID?: string;
   onSelect: (id: string) => void;
+  /** Sits beside the heading. */
+  action?: ReactNode;
 }
 
-export function ActivityRail({ events, selectedID, onSelect }: ActivityRailProps) {
+export function ActivityRail({ events, selectedID, onSelect, action }: ActivityRailProps) {
   return (
     <aside className="activity-rail">
       <div className="rail-heading">
         <span>OpenCode session</span>
+        {action}
       </div>
       <div className="activity-list">
         {events.map((event) => {

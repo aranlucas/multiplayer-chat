@@ -20,6 +20,8 @@ import { QuestionCard } from "./question-card";
 interface TranscriptProps {
   events: TimelineEvent[];
   selectedID?: string;
+  /** Changes when someone asks to see the selected event again. */
+  revealRequest?: number;
   pendingPermission?: PermissionRequest;
   canApprove: boolean;
   onReply: (id: string, reply: "once" | "reject") => void;
@@ -45,6 +47,7 @@ interface TranscriptEventProps extends TranscriptRowProps {
 export function Transcript({
   events,
   selectedID,
+  revealRequest,
   pendingPermission,
   canApprove,
   onReply,
@@ -62,7 +65,7 @@ export function Transcript({
         block: "center",
       });
     }
-  }, [selectedID]);
+  }, [selectedID, revealRequest]);
 
   return (
     <section className="transcript" aria-label="Agent session transcript">

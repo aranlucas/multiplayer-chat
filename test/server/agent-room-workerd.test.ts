@@ -148,6 +148,14 @@ describe("room Durable Object runtime", () => {
           message.decisions.some((decision) => decision.text === "Keep this synthetic decision"),
       ),
     );
+    // Everyone gets a timeline event for it, so a summary has something to link to.
+    await waitFor(() => second.messages.some((message) => message.type === "event"));
+    const recorded = second.messages.find((message) => message.type === "event")?.event;
+    expect(recorded).toMatchObject({
+      kind: "system",
+      actor: { id: "sidequest:first" },
+      payload: { type: "decision" },
+    });
     second.socket.close();
     await evictDurableObject(env.AGENT_ROOMS.getByName(roomID));
 
@@ -167,8 +175,12 @@ describe("room Durable Object runtime", () => {
       "sidequest:second",
     ]);
     expect(snapshot?.decisions).toContainEqual(
-      expect.objectContaining({ text: "Keep this synthetic decision" }),
+      expect.objectContaining({
+        id: recorded?.payload.decisionID,
+        text: "Keep this synthetic decision",
+      }),
     );
+    expect(snapshot?.events).toContainEqual(recorded);
 
     expect(snapshot?.participants.find((p) => p.id === "sidequest:first")?.role).toBe("maintainer");
     const previewOrigin = inject("previewOrigin");
@@ -221,7 +233,11 @@ describe("room Durable Object runtime", () => {
       body: JSON.stringify({
         participant: { id: "second", name: "second", role: "maintainer" },
         currentOrigin: "http://localhost",
-        clientState: { draft: "Unsent synthetic draft", mobileTab: "brief" },
+        clientState: {
+          draft: "Unsent synthetic draft",
+          mobileTab: "brief",
+          seen: { seq: 1, at: 5 },
+        },
       }),
     });
 
@@ -260,7 +276,11 @@ describe("room Durable Object runtime", () => {
     expect(await result.json()).toMatchObject({
       roomID,
       participant: { id: "second", role: "contributor" },
-      clientState: { draft: "Unsent synthetic draft", mobileTab: "brief" },
+      clientState: {
+        draft: "Unsent synthetic draft",
+        mobileTab: "brief",
+        seen: { seq: 1, at: 5 },
+      },
     });
     expect((await redeem()).status).toBe(400);
   }, 20_000);

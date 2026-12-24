@@ -1,1 +1,1 @@
-export const WORKSPACE_DIRECTORY = "/workspace/repository";
+export { WORKSPACE_DIRECTORY } from "../shared/workspace-change";

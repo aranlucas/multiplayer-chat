@@ -392,3 +392,17 @@ const eventTimeFormatter = new Intl.DateTimeFormat(undefined, {
 export function formatTime(timestamp: number) {
   return eventTimeFormatter.format(timestamp);
 }
+
+const eventDateFormatter = new Intl.DateTimeFormat(undefined, {
+  month: "short",
+  day: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+});
+
+/** The time alone for today; otherwise the date as well, so yesterday never reads as today. */
+export function formatMoment(timestamp: number, now = Date.now()) {
+  const today = new Date(now).toDateString() === new Date(timestamp).toDateString();
+
+  return (today ? eventTimeFormatter : eventDateFormatter).format(timestamp);
+}

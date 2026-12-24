@@ -6,6 +6,12 @@ export type ParticipantRole = "maintainer" | "contributor";
 
 export const ROOM_PROTOCOL_VERSION = 1;
 
+/** A snapshot carries at most this many of the room's newest events. */
+export const SNAPSHOT_EVENT_LIMIT = 500;
+
+/** A snapshot carries at most this many decisions, newest first. */
+export const SNAPSHOT_DECISION_LIMIT = 100;
+
 export const DEFAULT_REPOSITORY = "aranlucas/multiplayer-chat";
 
 export const DEFAULT_BRANCH = "main";

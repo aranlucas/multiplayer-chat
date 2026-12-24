@@ -1,3 +1,4 @@
+import { readSeen, seenStorageKey } from "./catch-up-session";
 import { startHandoff, type HandoffTarget } from "./preview-handoff";
 import { useEffect, useEffectEvent, useMemo, useState } from "react";
 import type { RoomRevision } from "../shared/protocol";
@@ -43,7 +44,9 @@ export function usePreviewHandoff(options: HandoffOptions) {
   const snapshot = useEffectEvent(() => {
     const { identity, draft, selectedID, mobileTab } = options;
 
-    return { participant: identity, clientState: { draft, selectedID, mobileTab } };
+    const seen = readSeen(seenStorageKey(controlOrigin, roomID, identity.id));
+
+    return { participant: identity, clientState: { draft, selectedID, mobileTab, seen } };
   });
 
   useEffect((): (() => void) | undefined => {

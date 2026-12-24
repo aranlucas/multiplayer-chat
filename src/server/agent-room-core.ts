@@ -46,6 +46,8 @@ import {
   DEFAULT_REPOSITORY,
   DEMO_ROOM_ID,
   PARTICIPANT_COLORS,
+  SNAPSHOT_DECISION_LIMIT,
+  SNAPSHOT_EVENT_LIMIT,
   parseClientMessage,
   queuedPrompts,
   type BriefReviewComment,
@@ -1309,16 +1311,32 @@ export class AgentRoomCore {
         throw new Error("The linked timeline event no longer exists");
       }
 
+      const decisionID = crypto.randomUUID();
+      const now = Date.now();
       this.ctx.storage.sql.exec(
         "INSERT INTO relay_decisions (id, text, rationale, source_event_id, actor_json, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-        crypto.randomUUID(),
+        decisionID,
         message.text,
         message.rationale ?? null,
         message.sourceEventID ?? null,
         JSON.stringify(participant),
-        Date.now(),
+        now,
       );
+
+      const event = this.insertEvent({
+        id: crypto.randomUUID(),
+        kind: "system",
+        createdAt: now,
+        actor: participant,
+        payload: {
+          type: "decision",
+          decisionID,
+          text: `${participant.name} recorded a decision: ${message.text}`,
+        },
+      });
+
       this.broadcastPlanning();
+      this.broadcast({ type: "event", event });
       this.send(socket, { type: "ack", requestID: message.requestID });
 
       return;
@@ -1871,7 +1889,8 @@ export class AgentRoomCore {
   protected getEvents(): TimelineEvent[] {
     return this.ctx.storage.sql
       .exec<EventRow>(
-        "SELECT * FROM (SELECT * FROM relay_events ORDER BY seq DESC LIMIT 500) ORDER BY seq ASC",
+        "SELECT * FROM (SELECT * FROM relay_events ORDER BY seq DESC LIMIT ?) ORDER BY seq ASC",
+        SNAPSHOT_EVENT_LIMIT,
       )
       .toArray()
       .map((row) => this.rowToEvent(row));
@@ -2202,7 +2221,10 @@ export class AgentRoomCore {
 
   protected getDecisions(): RoomDecision[] {
     return this.ctx.storage.sql
-      .exec<DecisionRow>("SELECT * FROM relay_decisions ORDER BY created_at DESC LIMIT 100")
+      .exec<DecisionRow>(
+        "SELECT * FROM relay_decisions ORDER BY created_at DESC LIMIT ?",
+        SNAPSHOT_DECISION_LIMIT,
+      )
       .toArray()
       .map((row) => ({
         id: row.id,

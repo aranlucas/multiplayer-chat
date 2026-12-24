@@ -11,7 +11,7 @@ export {
 import { textOrFallback } from "../shared/text-fallback";
 import { subscribeToRoom, type RoomRejection } from "./room-connection";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { queuedPrompts } from "../shared/protocol";
+import { queuedPrompts, SNAPSHOT_EVENT_LIMIT } from "../shared/protocol";
 import type {
   ClientMessage,
   DeliveryMode,
@@ -26,7 +26,7 @@ import type {
   ServerMessage,
   TimelineEvent,
 } from "../shared/protocol";
-import { coalesceTimelineEvents } from "./coalesce-events";
+import { coalesceTimelineEvents, type RoomEvent } from "./coalesce-events";
 
 export interface RoomState {
   room?: RoomInfo;
@@ -36,12 +36,16 @@ export interface RoomState {
   rejection?: { reason: RoomRejection; message: string };
   models: OpenCodeModelOption[];
   participants: Participant[];
-  events: TimelineEvent[];
+  events: RoomEvent[];
+  /** The room has history from before the first event the snapshot carried. */
+  olderEvents: boolean;
   permissions: PermissionRequest[];
   queue: QueuedPrompt[];
   brief: ImplementationBrief;
   decisions: RoomDecision[];
   connection: "connecting" | "connected" | "reconnecting" | "offline";
+  /** This connection's snapshot arrived. An open socket alone still shows the previous state. */
+  synced: boolean;
   error?: string;
 }
 
@@ -49,6 +53,7 @@ const initialState: RoomState = {
   models: [],
   participants: [],
   events: [],
+  olderEvents: false,
   permissions: [],
   queue: [],
   brief: {
@@ -61,9 +66,10 @@ const initialState: RoomState = {
   },
   decisions: [],
   connection: "connecting",
+  synced: false,
 };
 
-function appendEvent(events: TimelineEvent[], incoming: TimelineEvent) {
+function appendEvent(events: RoomEvent[], incoming: TimelineEvent) {
   const existing = events.findIndex((event) => event.id === incoming.id);
 
   const next =
@@ -152,11 +158,14 @@ export function useRoom(
           models: message.models,
           participants: message.participants,
           events: coalesceTimelineEvents(message.events),
+          // Numbering can start after 1 in an old room, so a full snapshot is needed as well.
+          olderEvents: message.events.length >= SNAPSHOT_EVENT_LIMIT && message.events[0].seq > 1,
           permissions: message.permissions,
           queue: message.queue,
           brief: message.brief,
           decisions: message.decisions,
           connection: "connected",
+          synced: true,
           error: undefined,
         };
       }
@@ -208,8 +217,8 @@ export function useRoom(
         onConnection: (connection) =>
           setState((current) =>
             connection === "connected"
-              ? { ...current, connection, error: undefined }
-              : { ...current, connection },
+              ? { ...current, connection, synced: false, error: undefined }
+              : { ...current, connection, synced: false },
           ),
         onMessage: handleMessage,
         onInvalidMessage: () =>
@@ -218,6 +227,7 @@ export function useRoom(
           setState((current) => ({
             ...current,
             connection: "offline",
+            synced: false,
             rejection: { reason, message },
           })),
       },
