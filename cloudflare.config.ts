@@ -5,6 +5,40 @@ import e2eConfig from "./e2e/cloudflare.config.ts";
 
 const workerName = "relay-multiplayer-agent";
 
+// Worker variables declared in .env.schema. `pnpm dev` loads them with Varlock.
+const localVariableNames = [
+  "OPENCODE_MODE",
+  "RELAY_SIMULATION_GUEST_ROLE",
+  "RELAY_MAINTAINERS",
+  "OPENCODE_PROVIDER",
+  "OPENCODE_MODEL",
+  "OPENCODE_MODEL_ALLOWLIST",
+  "ZEROROUTER_API_KEY",
+  "OPENROUTER_API_KEY",
+  "OPENCODE_ZEN_API_KEY",
+  "CLOUDFLARE_API_TOKEN",
+  "CLOUDFLARE_ACCOUNT_ID",
+  "CLOUDFLARE_AI_GATEWAY_ID",
+  "CLOUDFLARE_AI_GATEWAY_TOKEN",
+  "CLOUDFLARE_AI_GATEWAY_LOG_PAYLOADS",
+  "RAILWAY_TOKEN",
+  "RAILWAY_API_TOKEN",
+  "RAILWAY_ENVIRONMENT_ID",
+  "RAILWAY_SANDBOX_REGION",
+  "RAILWAY_SANDBOX_IDLE_TIMEOUT_MINUTES",
+  "RAILWAY_SANDBOX_CHECKPOINT",
+  "BETTER_AUTH_URL",
+  "BETTER_AUTH_SECRET",
+  "AUTH_CLIENT_ID",
+  "AUTH_CLIENT_SECRET",
+  "RELAY_MAINTAINER_SUBS",
+  "GITHUB_OAUTH_CLIENT_ID",
+  "GITHUB_OAUTH_CLIENT_SECRET",
+  "GITHUB_SESSION_SECRET",
+  "RELAY_PREVIEW_API_TOKEN",
+  "RELAY_DEPLOYMENT_WEBHOOK_SECRET",
+];
+
 const productionConfig = defineConfig({
   worker: {
     exports: {
@@ -59,5 +93,22 @@ export default defineConfig((ctx) => {
     return { ...e2eConfig, worker: { ...e2eConfig.worker, entrypoint: "e2e/worker.ts" } };
   }
 
-  return productionConfig;
+  if (ctx.mode !== "development") {
+    return productionConfig;
+  }
+
+  // Set variables replace the deployed values locally. Production secrets are
+  // set on the deployed Worker instead.
+  const localVariables = localVariableNames.filter((name) => process.env[name] !== undefined);
+
+  return {
+    ...productionConfig,
+    worker: {
+      ...productionConfig.worker,
+      env: {
+        ...productionConfig.worker.env,
+        ...Object.fromEntries(localVariables.map((name) => [name, bindings.secret()])),
+      },
+    },
+  };
 });
