@@ -33,6 +33,19 @@ describe("installed OpenCode Workerd SDK", () => {
     }
   }, 20_000);
 
+  it("sends ZeroRouter untraced requests and lists its auto model", async () => {
+    expect(await run("/zerorouter")).toMatchObject({
+      url: "https://zerorouter.fly.dev/v1/chat/completions",
+      headers: {
+        authorization: "Bearer zerorouter-test-key",
+        "x-zerorouter-omit-trace": "1",
+      },
+    });
+
+    // The catalog is ready once a prompt has run.
+    expect(await run("/zerorouter-models")).toMatchObject({ zeroRouter: ["zerorouter/auto"] });
+  }, 20_000);
+
   it("persists an answer through the runner's session form API", async () => {
     expect(await run("/answer")).toMatchObject({
       state: { status: "answered", answer: { target: "production" } },

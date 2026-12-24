@@ -69,6 +69,7 @@ import {
   hasLiveOpenCode,
   liveOpenCodeConfigurationError,
   openCodeModelAllowlist,
+  roomOpenCodeModel,
   type RoomEnv,
 } from "./opencode";
 import {
@@ -2088,7 +2089,7 @@ export class AgentRoomCore {
         !this.workspace.isPreparing,
       workspaceError: row.workspace_error ?? undefined,
       agentStatus: row.agent_status,
-      model: row.opencode_model ?? this.env.OPENCODE_MODEL,
+      model: roomOpenCodeModel(this.env, row.opencode_model),
       opencodeSessionID: row.opencode_session_id ?? undefined,
       workspaceRevision: row.workspace_revision,
       publishedWorkspaceRevision: row.published_workspace_revision,

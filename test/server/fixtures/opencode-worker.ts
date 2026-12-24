@@ -15,6 +15,25 @@ interface GatewayRequest {
 globalThis.fetch = () =>
   Promise.reject(new Error("External network disabled in SDK regression worker"));
 
+const ZEROROUTER_HOST = "zerorouter";
+
+const gatewayConfiguration = openCodeConfiguration({
+  OPENCODE_PROVIDER: "openrouter",
+  OPENCODE_MODEL: "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
+  OPENROUTER_API_KEY: "openrouter-test-key",
+  CLOUDFLARE_ACCOUNT_ID: "0123456789abcdef0123456789abcdef",
+  CLOUDFLARE_AI_GATEWAY_ID: "relay",
+  CLOUDFLARE_AI_GATEWAY_TOKEN: "gateway-run-token",
+});
+
+const zeroRouterConfiguration = openCodeConfiguration({
+  OPENCODE_PROVIDER: "zerorouter",
+  OPENCODE_MODEL: "zerorouter/auto",
+  OPENCODE_MODEL_ALLOWLIST: "zerorouter/auto",
+  ZEROROUTER_API_KEY: "zerorouter-test-key",
+  CLOUDFLARE_ACCOUNT_ID: "0123456789abcdef0123456789abcdef",
+});
+
 interface TestEnv {
   HOSTS: DurableObjectNamespace<OpenCodeTestHost>;
 }
@@ -72,14 +91,7 @@ export class OpenCodeTestHost extends DurableObject<TestEnv> {
     this.host = ctx.blockConcurrencyWhile(() =>
       OpenCodeWorkerd.create({
         storage: ctx.storage,
-        config: openCodeConfiguration({
-          OPENCODE_PROVIDER: "openrouter",
-          OPENCODE_MODEL: "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
-          OPENROUTER_API_KEY: "openrouter-test-key",
-          CLOUDFLARE_ACCOUNT_ID: "0123456789abcdef0123456789abcdef",
-          CLOUDFLARE_AI_GATEWAY_ID: "relay",
-          CLOUDFLARE_AI_GATEWAY_TOKEN: "gateway-run-token",
-        }),
+        config: ctx.id.name === ZEROROUTER_HOST ? zeroRouterConfiguration : gatewayConfiguration,
         models: { fetch: false },
         plugins: [plugin],
       }),
@@ -99,8 +111,19 @@ export class OpenCodeTestHost extends DurableObject<TestEnv> {
     const host = await this.host;
     const path = new URL(request.url).pathname;
 
+    if (path === "/zerorouter-models") {
+      const models = await this.runner.models();
+
+      return Response.json({
+        zeroRouter: models.filter((m) => m.providerID === "zerorouter").map((m) => m.id),
+      });
+    }
+
     const session = await host.sessions.create({
-      model: { providerID: "openrouter", id: "openai/gpt-4.1" },
+      model:
+        path === "/zerorouter"
+          ? { providerID: "zerorouter", id: "auto" }
+          : { providerID: "openrouter", id: "openai/gpt-4.1" },
       location: { directory: "/workspace/repository" },
     });
 
@@ -110,7 +133,7 @@ export class OpenCodeTestHost extends DurableObject<TestEnv> {
       fields: [{ key: "target", type: "string", required: true }],
     });
 
-    if (path === "/gateway") {
+    if (path === "/gateway" || path === "/zerorouter") {
       gatewaySessions.add(session.id);
 
       try {
@@ -198,7 +221,11 @@ function errorTag(cause: unknown): string {
 
 const worker = {
   fetch(request: Request, env: TestEnv): Promise<Response> {
-    return env.HOSTS.getByName("sdk-regression").fetch(request);
+    const name = new URL(request.url).pathname.startsWith("/zerorouter")
+      ? ZEROROUTER_HOST
+      : "sdk-regression";
+
+    return env.HOSTS.getByName(name).fetch(request);
   },
 };
 
