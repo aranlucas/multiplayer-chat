@@ -38,8 +38,6 @@ const liveEnv: RoomEnv = {
   OPENCODE_MODEL: "opencode/test-model",
   OPENCODE_ZEN_API_KEY: "mock-only",
   CLOUDFLARE_ACCOUNT_ID: "local-test",
-  RAILWAY_ENVIRONMENT_ID: "mock-only",
-  RAILWAY_TOKEN: "mock-only",
   GITHUB_SESSION_SECRET: "local-test-key",
   RELAY_MAINTAINER_SUBS: "maya,relay-admin",
 };
@@ -334,11 +332,10 @@ describe("live room capabilities", () => {
 });
 
 describe("room creation", () => {
-  it("defers Railway across joins and allows choosing the repository before the first prompt", async () => {
+  it("prepares the repository on joining and allows choosing another before the first prompt", async () => {
     const { room } = await liveRoom();
     await room.initialize("room-1");
-    expect(ensureReady).not.toHaveBeenCalled();
-    expect(room.info().workspaceDeferred).toBe(true);
+    expect(ensureReady).toHaveBeenCalled();
 
     const configure = vi
       .spyOn(RepositoryWorkspace.prototype, "configure")
@@ -353,7 +350,7 @@ describe("room creation", () => {
     expect(configure).toHaveBeenCalledWith("owner/repo", "main");
   });
 
-  it("does not create a room, workspace or sandbox for an unknown link", async () => {
+  it("does not create a room or workspace for an unknown link", async () => {
     const { room, database } = openRoom("session-guessed");
 
     await expect(room.initialize("session-guessed")).resolves.toBe(false);

@@ -83,7 +83,7 @@ import {
 } from "./embedded-opencode";
 import { drainSimulatedQueue, runSimulatedTurn } from "./simulation-runner";
 import { RepositoryWorkspace } from "./workspace";
-import { RailwayRoomSandbox } from "./railway-sandbox";
+import { WorkspaceShell } from "./workspace-shell";
 import {
   GitHubPullRequestClient,
   publicPullRequestState,
@@ -309,7 +309,7 @@ export interface RoomContext {
 
 export interface RoomDependencies {
   createHost?: (
-    sandbox: RailwayRoomSandbox,
+    shell: WorkspaceShell,
     workspace: RepositoryWorkspace,
   ) => Promise<OpenCodeWorkerd.Interface>;
   runner?: Pick<
@@ -352,7 +352,6 @@ export class AgentRoomCore {
   private activeTurnInvocations = 0;
   protected pullRequestPublication?: Promise<PullRequestResult>;
   protected readonly workspace: RepositoryWorkspace;
-  protected readonly sandbox: RailwayRoomSandbox;
   protected readonly runner?: RoomDependencies["runner"];
   protected readonly turns: TurnCoordinator;
 
@@ -368,13 +367,13 @@ export class AgentRoomCore {
     this.turns = new TurnCoordinator(ctx.storage.sql, () => {
       this.broadcast({ type: "room", room: this.getRoom() });
     });
-    this.sandbox = new RailwayRoomSandbox(ctx.storage, env);
-    this.workspace = new RepositoryWorkspace(ctx.storage, env, this.sandbox);
+    this.workspace = new RepositoryWorkspace(ctx.storage);
 
     if (dependencies.runner) {
       this.runner = dependencies.runner;
       migrateRoomSchema(ctx.storage.sql);
     } else if (env.OPENCODE_MODE === "live") {
+      const shell = new WorkspaceShell(this.workspace);
       const hiddenRelayTables = hideRelayTablesForOpenCodeBootstrap(ctx.storage.sql);
 
       const host = ctx.blockConcurrencyWhile(async () => {
@@ -383,7 +382,7 @@ export class AgentRoomCore {
             throw new Error("Live OpenCode host is not configured");
           }
 
-          const opencode = await dependencies.createHost(this.sandbox, this.workspace);
+          const opencode = await dependencies.createHost(shell, this.workspace);
           restoreRelayTables(ctx.storage.sql, hiddenRelayTables);
           migrateRoomSchema(ctx.storage.sql);
 
@@ -395,11 +394,7 @@ export class AgentRoomCore {
         }
       });
 
-      this.runner = new EmbeddedOpenCodeRunner(
-        host.then(openCodeHost),
-        this.workspace,
-        this.sandbox,
-      );
+      this.runner = new EmbeddedOpenCodeRunner(host.then(openCodeHost), this.workspace, shell);
     } else {
       migrateRoomSchema(ctx.storage.sql);
     }
@@ -416,7 +411,7 @@ export class AgentRoomCore {
       this.ensureRoom(DEMO_ROOM_ID);
     }
 
-    // The demo room never prepares a repository workspace or sandbox.
+    // The demo room never prepares a repository workspace.
     if (!this.mode().demo) {
       this.prepareWorkspace();
     }
@@ -445,7 +440,7 @@ export class AgentRoomCore {
   }
 
   private prepareWorkspace() {
-    if (!this.sandbox.configured && this.getRoom().workspaceStatus !== "ready") {
+    if (this.getRoom().workspaceStatus !== "ready") {
       this.ctx.waitUntil(
         this.workspace
           .ensureReady()
@@ -2108,10 +2103,6 @@ export class AgentRoomCore {
       branch: row.branch,
       commitSHA: row.commit_sha ?? undefined,
       workspaceStatus: row.workspace_status,
-      workspaceDeferred:
-        row.workspace_status === "cloning" &&
-        this.sandbox.configured &&
-        !this.workspace.isPreparing,
       workspaceError: row.workspace_error ?? undefined,
       agentStatus: row.agent_status,
       model: roomOpenCodeModel(this.env, row.opencode_model),

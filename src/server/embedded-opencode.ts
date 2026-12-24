@@ -5,8 +5,8 @@ import { InactiveAgentTurnError } from "./agent-turn";
 import type { OpenCodeWorkerd } from "@opencode/sdk/workerd";
 import type { OpenCodeModelOption } from "../shared/protocol";
 import type { WorkspaceChange } from "../shared/workspace-change";
-import type { RailwayRoomSandbox } from "./railway-sandbox";
 import type { RepositoryWorkspace } from "./workspace";
+import type { WorkspaceShell } from "./workspace-shell";
 
 interface EmbeddedTurnRequest {
   roomID: string;
@@ -116,8 +116,8 @@ export function openCodeHost(host: OpenCodeWorkerd.Interface): OpenCodeHost {
 export class EmbeddedOpenCodeRunner {
   constructor(
     private readonly host: Promise<OpenCodeHost>,
-    private readonly workspace: Pick<RepositoryWorkspace, "ensureReady" | "syncSandboxChanges">,
-    private readonly sandbox: Pick<RailwayRoomSandbox, "killActive">,
+    private readonly workspace: Pick<RepositoryWorkspace, "ensureReady" | "changes">,
+    private readonly shell: Pick<WorkspaceShell, "interrupt">,
   ) {}
 
   async turn(
@@ -275,7 +275,7 @@ export class EmbeddedOpenCodeRunner {
     let changes: WorkspaceChange[];
 
     try {
-      changes = await this.workspace.syncSandboxChanges(request.isCurrent);
+      changes = this.workspace.changes();
     } catch (checkpointError) {
       if (!turnError) {
         throw checkpointError;
@@ -309,10 +309,8 @@ export class EmbeddedOpenCodeRunner {
 
   async interrupt(sessionID: string): Promise<void> {
     const opencode = await this.host;
-    await Promise.allSettled([
-      opencode.sessions.interrupt({ sessionID }),
-      this.sandbox.killActive(),
-    ]);
+    this.shell.interrupt();
+    await Promise.allSettled([opencode.sessions.interrupt({ sessionID })]);
   }
 
   async replyToForm(

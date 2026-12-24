@@ -2,36 +2,22 @@ import { WORKSPACE_DIRECTORY } from "./workspace-path";
 import { z } from "zod";
 import type { JsonRecord, JsonValue } from "../shared/json-value";
 import { jsonRecordSchema, parseJsonRecord } from "../shared/json-value";
-import type { WorkspaceInfo } from "./workspace";
-import type { WorkspaceChange } from "../shared/workspace-change";
+import type { RepositoryWorkspace } from "./workspace";
 import { Plugin } from "@opencode/plugin";
 import type * as Tool from "@opencode/plugin/promise/tool";
-import { MAX_WORKSPACE_FILE_BYTES } from "../shared/workspace-change";
 import { replaceExact } from "../shared/exact-edit";
-import type { RailwayRoomSandbox } from "./railway-sandbox";
-
-type CommandResult = {
-  exitCode: number | null;
-  stdout: string;
-  stderr: string;
-  timedOut: boolean;
-  truncated: boolean;
-};
+import type { ShellResult, WorkspaceShell } from "./workspace-shell";
 
 const MAX_TOOL_OUTPUT = 60_000;
 
-const DEFAULT_TIMEOUT = 120_000;
+const MAX_TIMEOUT = 60_000;
 
-export interface RailwayToolDependencies {
-  sandbox: Pick<
-    RailwayRoomSandbox,
-    "exec" | "reattach" | "detach" | "stat" | "list" | "readFile" | "writeFile"
-  >;
-  ensureWorkspace: () => Promise<WorkspaceInfo | void>;
-  checkpointWorkspace: () => Promise<WorkspaceChange[] | void>;
+export interface WorkspaceToolDependencies {
+  shell: Pick<WorkspaceShell, "exec" | "query">;
+  workspace: Pick<RepositoryWorkspace, "ensureReady" | "files" | "readFile" | "writeFile">;
 }
 
-interface RailwayTool {
+interface WorkspaceTool {
   name: string;
   description: string;
   input: Tool.Info["input"];
@@ -42,68 +28,37 @@ interface RailwayTool {
   ): Promise<{ content: string; metadata?: JsonRecord }>;
 }
 
-export function railwayToolDefinitions({
-  sandbox,
-  ensureWorkspace,
-  checkpointWorkspace,
-}: RailwayToolDependencies): RailwayTool[] {
+export function workspaceToolDefinitions({
+  shell,
+  workspace,
+}: WorkspaceToolDependencies): WorkspaceTool[] {
   return [
     {
       name: "shell",
-      description: `Run a Bash command in the room's isolated Railway sandbox. Commands execute in ${WORKSPACE_DIRECTORY} by default. Long commands can be detached and later reattached by sessionName.`,
+      description: `Run a Bash command on the repository's text files, in ${WORKSPACE_DIRECTORY} by default. It has common text and file commands (rg, grep, sed, awk, find, jq, diff, sort) with pipes and redirection. It has no git, Node.js, npm, compilers, test runners, network or background processes. Only files under ${WORKSPACE_DIRECTORY} are kept, and all of them become part of the proposed change; put scratch files in /tmp.`,
       input: {
         type: "object",
         properties: {
           command: { type: "string" },
           workdir: { type: "string" },
-          timeout: {
-            type: "integer",
-            minimum: 1_000,
-            maximum: 900_000,
-          },
-          background: { type: "boolean" },
-          sessionName: { type: "string" },
+          timeout: { type: "integer", minimum: 1_000, maximum: MAX_TIMEOUT },
         },
+        required: ["command"],
         additionalProperties: false,
-        oneOf: [{ required: ["command"] }, { required: ["sessionName"] }],
       },
       options: { codemode: false },
       execute: async (raw: JsonValue, tool: Pick<Tool.ToolContext, "progress">) => {
         const input = asRecord(raw);
-        await ensureWorkspace();
-        await tool.progress({ status: "running in Railway Sandbox" });
-        const timeout = optionalInteger(input.timeout) ?? DEFAULT_TIMEOUT;
-        const sessionName = optionalString(input.sessionName);
-
-        if (sessionName) {
-          const result = await sandbox.reattach(sessionName, { timeout });
-          await checkpointWorkspace();
-
-          return { content: formatCommandResult(result) };
-        }
-
         const command = requiredString(input.command, "command");
         const cwd = resolveWorkspacePath(optionalString(input.workdir) ?? WORKSPACE_DIRECTORY);
-
-        if (input.background === true) {
-          const detached = await sandbox.detach(command, { cwd, timeout });
-
-          return {
-            content: `Command is running in the background. Reattach with sessionName: ${detached}`,
-            metadata: { sessionName: detached, background: true },
-          };
-        }
-
-        const result = await sandbox.exec(command, { cwd, timeout });
-        await checkpointWorkspace();
+        const timeout = optionalInteger(input.timeout);
+        await workspace.ensureReady();
+        await tool.progress({ status: "running in the room" });
+        const result = await shell.exec(command, { cwd, timeout });
 
         return {
           content: formatCommandResult(result),
-          metadata: {
-            exitCode: result.exitCode,
-            timedOut: result.timedOut,
-            truncated: result.truncated,
-          },
+          metadata: { exitCode: result.exitCode },
         };
       },
     },
@@ -111,7 +66,7 @@ export function railwayToolDefinitions({
     {
       name: "read",
       description:
-        "Read a UTF-8 file or list a directory in the Railway workspace. Text lines are prefixed with 1-based line numbers.",
+        "Read a UTF-8 file or list a directory in the repository. Text lines are prefixed with 1-based line numbers.",
       input: {
         type: "object",
         properties: {
@@ -125,24 +80,25 @@ export function railwayToolDefinitions({
       options: { codemode: false },
       execute: async (raw: JsonValue) => {
         const input = asRecord(raw);
-        await ensureWorkspace();
+        await workspace.ensureReady();
         const path = resolveWorkspacePath(requiredString(input.path, "path"));
-        const stat = await sandbox.stat(path);
         const offset = optionalInteger(input.offset) ?? 1;
         const limit = optionalInteger(input.limit) ?? 2_000;
+        const file = relativeWorkspacePath(path);
+        const content = workspace.readFile(file);
 
-        if (stat.isDir) {
-          const entries = await sandbox.list(path);
+        if (content === undefined) {
+          const entries = directoryEntries(
+            workspace.files().map((entry) => entry.path),
+            file,
+          );
 
-          const content = entries
-            .slice(offset - 1, offset - 1 + limit)
-            .map((entry) => `${entry.isDir ? "d" : "f"} ${entry.name}`)
-            .join("\n");
+          if (!entries.length) {
+            throw new Error(`No such file or directory: ${file}`);
+          }
 
-          return { content: truncate(content || "Directory is empty.") };
+          return { content: truncate(entries.slice(offset - 1, offset - 1 + limit).join("\n")) };
         }
-
-        const content = await sandbox.readFile(path);
 
         const numbered = content
           .split("\n")
@@ -157,7 +113,7 @@ export function railwayToolDefinitions({
     {
       name: "write",
       description:
-        "Create or replace a UTF-8 file in the Railway workspace. Missing parent directories are created automatically.",
+        "Create or replace a UTF-8 file in the repository. Missing parent directories are created automatically.",
       input: {
         type: "object",
         properties: {
@@ -170,12 +126,10 @@ export function railwayToolDefinitions({
       options: { codemode: false },
       execute: async (raw: JsonValue) => {
         const input = asRecord(raw);
-        await ensureWorkspace();
+        await workspace.ensureReady();
         const path = resolveWorkspacePath(requiredString(input.path, "path"));
         const content = requiredString(input.content, "content", true);
-        ensureSize(path, content);
-        await sandbox.writeFile(path, content);
-        await checkpointWorkspace();
+        workspace.writeFile(relativeWorkspacePath(path), content);
 
         return { content: `Wrote ${relativeWorkspacePath(path)}.` };
       },
@@ -184,7 +138,7 @@ export function railwayToolDefinitions({
     {
       name: "edit",
       description:
-        "Replace an exact string in a UTF-8 file in the Railway workspace. The old string must be unique unless replaceAll is true.",
+        "Replace an exact string in a UTF-8 file in the repository. The old string must be unique unless replaceAll is true.",
       input: {
         type: "object",
         properties: {
@@ -199,9 +153,13 @@ export function railwayToolDefinitions({
       options: { codemode: false },
       execute: async (raw: JsonValue) => {
         const input = asRecord(raw);
-        await ensureWorkspace();
+        await workspace.ensureReady();
         const path = resolveWorkspacePath(requiredString(input.path, "path"));
-        const current = await sandbox.readFile(path);
+        const current = workspace.readFile(relativeWorkspacePath(path));
+
+        if (current === undefined) {
+          throw new Error(`No such file: ${relativeWorkspacePath(path)}`);
+        }
 
         const content = replaceExact(
           current,
@@ -210,9 +168,7 @@ export function railwayToolDefinitions({
           input.replaceAll === true,
         );
 
-        ensureSize(path, content);
-        await sandbox.writeFile(path, content);
-        await checkpointWorkspace();
+        workspace.writeFile(relativeWorkspacePath(path), content);
 
         return { content: `Edited ${relativeWorkspacePath(path)}.` };
       },
@@ -220,7 +176,7 @@ export function railwayToolDefinitions({
 
     {
       name: "glob",
-      description: "Find files in the Railway workspace using a gitignore-style glob pattern.",
+      description: "Find files in the repository using a gitignore-style glob pattern.",
       input: {
         type: "object",
         properties: {
@@ -234,34 +190,24 @@ export function railwayToolDefinitions({
       options: { codemode: false },
       execute: async (raw: JsonValue) => {
         const input = asRecord(raw);
-        await ensureWorkspace();
+        await workspace.ensureReady();
         const pattern = requiredString(input.pattern, "pattern");
 
         const path = relativeWorkspacePath(resolveWorkspacePath(optionalString(input.path) ?? "."));
 
         const limit = optionalInteger(input.limit) ?? 200;
 
-        const result = await sandbox.exec(
-          `rg --files --hidden --glob '!.git' --glob ${shellQuote(pattern)} -- ${shellQuote(path)} | head -n ${limit}`,
-          {
-            cwd: WORKSPACE_DIRECTORY,
-            timeout: 30_000,
-            retryOnInterrupted: true,
-          },
-        );
+        const result = await shell.query("rg", {
+          args: ["--files", "--hidden", "--glob", "!.git", "--glob", pattern, "--", path],
+        });
 
-        if (!result.success) {
-          throw new Error(result.stderr || "File search failed");
-        }
-
-        return { content: truncate(result.stdout || "No files found.") };
+        return { content: searchOutput(result, limit, "No files found.") };
       },
     },
 
     {
       name: "grep",
-      description:
-        "Search UTF-8 repository files in the Railway workspace using a regular expression.",
+      description: "Search UTF-8 repository files in the repository using a regular expression.",
       input: {
         type: "object",
         properties: {
@@ -276,42 +222,47 @@ export function railwayToolDefinitions({
       options: { codemode: false },
       execute: async (raw: JsonValue) => {
         const input = asRecord(raw);
-        await ensureWorkspace();
+        await workspace.ensureReady();
 
         const path = relativeWorkspacePath(resolveWorkspacePath(optionalString(input.path) ?? "."));
 
         const include = optionalString(input.include);
         const limit = optionalInteger(input.limit) ?? 200;
 
-        const result = await sandbox.exec(
-          `rg --line-number --column --color never --hidden --glob '!.git'${include ? ` --glob ${shellQuote(include)}` : ""} -- ${shellQuote(requiredString(input.pattern, "pattern"))} ${shellQuote(path)} | head -n ${limit}`,
-          {
-            cwd: WORKSPACE_DIRECTORY,
-            timeout: 30_000,
-            retryOnInterrupted: true,
-          },
-        );
+        const pattern = requiredString(input.pattern, "pattern");
 
-        if (result.exitCode !== 0 && result.exitCode !== 1) {
-          throw new Error(result.stderr || "Repository search failed");
-        }
+        const result = await shell.query("rg", {
+          // Unlike ripgrep, just-bash ignores case for lowercase patterns unless told otherwise.
+          args: [
+            "--case-sensitive",
+            "--line-number",
+            "--column",
+            "--hidden",
+            "--glob",
+            "!.git",
+            ...(include ? ["--glob", include] : []),
+            "--",
+            pattern,
+            path,
+          ],
+        });
 
-        return { content: truncate(result.stdout || "No matches found.") };
+        return { content: searchOutput(result, limit, "No matches found.") };
       },
     },
-  ] satisfies RailwayTool[];
+  ] satisfies WorkspaceTool[];
 }
 
-export function railwayTools(dependencies: RailwayToolDependencies) {
+export function workspaceTools(dependencies: WorkspaceToolDependencies) {
   return Plugin.define({
-    id: "relay.railway-tools",
+    id: "relay.workspace-tools",
     async setup(ctx) {
       await ctx.tool.transform((draft) => {
         for (const name of ["patch", "file_diff", "file-diff"]) {
           draft.remove(name);
         }
 
-        for (const tool of railwayToolDefinitions(dependencies)) {
+        for (const tool of workspaceToolDefinitions(dependencies)) {
           draft.add({
             ...tool,
             execute: (raw, context) => tool.execute(parseJsonRecord(raw), context),
@@ -321,7 +272,7 @@ export function railwayTools(dependencies: RailwayToolDependencies) {
       await ctx.session.hook("context", (event) => {
         event.system.push({
           type: "text",
-          text: `The repository is mounted remotely at ${WORKSPACE_DIRECTORY} in an isolated Railway Sandbox. Use the read, glob, grep, edit, write, and shell tools; all of them operate on that same remote workspace. Inspect evidence, implement requested changes, and run appropriate verification before finishing.`,
+          text: `The repository's text files are at ${WORKSPACE_DIRECTORY}. The read, glob, grep, edit, write and shell tools all work on those same files. Binary files, symbolic links and very large files are not included. You cannot run the project, its tests, git or package managers here, so check your changes by reading them, and say which checks you could not run. The pull request's CI runs them.`,
         });
       });
     },
@@ -361,20 +312,37 @@ function relativeWorkspacePath(path: string): string {
   return path.slice(WORKSPACE_DIRECTORY.length + 1);
 }
 
-function formatCommandResult(result: CommandResult) {
+function formatCommandResult(result: ShellResult) {
   const sections = [
     result.stdout,
     result.stderr ? `stderr:\n${result.stderr}` : "",
-    `exit code: ${result.exitCode ?? "unknown"}${result.timedOut ? " (timed out)" : ""}${result.truncated ? " (output truncated upstream)" : ""}`,
+    `exit code: ${result.exitCode}`,
   ].filter(Boolean);
 
   return truncate(sections.join("\n"));
 }
 
-function ensureSize(path: string, content: string) {
-  if (new TextEncoder().encode(content).byteLength > MAX_WORKSPACE_FILE_BYTES) {
-    throw new Error(`File is too large: ${relativeWorkspacePath(path)}`);
+/** ripgrep exits with 1 when nothing matched. */
+function searchOutput(result: ShellResult, limit: number, empty: string): string {
+  if (result.exitCode > 1) {
+    throw new Error(result.stderr || "Repository search failed");
   }
+
+  return truncate(result.stdout.split("\n").slice(0, limit).join("\n").trimEnd() || empty);
+}
+
+function directoryEntries(paths: string[], directory: string): string[] {
+  const prefix = directory === "." ? "" : `${directory}/`;
+  const entries = new Set<string>();
+
+  for (const path of paths) {
+    if (path.startsWith(prefix)) {
+      const [name, ...rest] = path.slice(prefix.length).split("/");
+      entries.add(`${rest.length ? "d" : "f"} ${name}`);
+    }
+  }
+
+  return [...entries].toSorted();
 }
 
 function asRecord(value: JsonValue): JsonRecord {
@@ -404,10 +372,6 @@ function optionalInteger(value: JsonValue | undefined): number | undefined {
   const parsed = z.number().int().safeParse(value);
 
   return parsed.success ? parsed.data : undefined;
-}
-
-function shellQuote(value: string): string {
-  return `'${value.replaceAll("'", `'"'"'`)}'`;
 }
 
 function truncate(value: string): string {

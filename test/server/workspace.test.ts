@@ -1,12 +1,8 @@
 /// <reference types="node" />
 import { describe, expect, it, vi } from "vitest";
 import { replaceExact } from "@/shared/exact-edit";
-import { RailwayRoomSandbox } from "@/server/railway-sandbox";
 import { sqliteStorage } from "@test/server/fixtures/sqlite-storage";
-import { deferred } from "@test/server/fixtures/deferred";
 import { RepositoryWorkspace, readTarTextFiles } from "@/server/workspace";
-
-type WorkspaceContentRow = { content: string };
 
 describe("replaceExact", () => {
   it("requires a unique match unless replaceAll is enabled", () => {
@@ -16,76 +12,6 @@ describe("replaceExact", () => {
 
   it("directs the agent to re-read after stale content", () => {
     expect(() => replaceExact("actual", "stale", "next", false)).toThrow("Re-read the file");
-  });
-});
-
-describe("RepositoryWorkspace.ensureReady", () => {
-  it("preserves edits made after a checkpoint when another tool opens the same checkout", async () => {
-    const database = sqliteStorage();
-    database.sql
-      .exec(`CREATE TABLE relay_room (singleton INTEGER PRIMARY KEY, room_id TEXT, repository TEXT, branch TEXT, commit_sha TEXT, workspace_status TEXT, workspace_error TEXT, workspace_restore_pending INTEGER);
-      INSERT INTO relay_room VALUES (1, 'room-1', 'owner/repo', 'main', 'abc123', 'ready', NULL, 0);`);
-    const sandbox = new RailwayRoomSandbox(database, {});
-    vi.spyOn(sandbox, "configured", "get").mockReturnValue(true);
-
-    const exec = vi.spyOn(sandbox, "exec").mockImplementation((command) =>
-      Promise.resolve({
-        success: true,
-        exitCode: 0,
-        timedOut: false,
-        truncated: false,
-        stderr: "",
-        stdout: command.includes("get-url") ? "https://github.com/owner/repo.git" : "abc123",
-      }),
-    );
-
-    let content = "newer edit";
-
-    const write = vi.spyOn(sandbox, "writeFile").mockImplementation((_, value) => {
-      content = value;
-
-      return Promise.resolve();
-    });
-
-    const workspace = new RepositoryWorkspace(database, {}, sandbox);
-
-    try {
-      workspace.syncNativeAgentChanges([{ path: "a.txt", content: "old checkpoint" }]);
-      await workspace.ensureReady();
-      expect(content).toBe("newer edit");
-      exec.mockRejectedValueOnce(new Error("offline"));
-      await expect(workspace.ensureReady()).rejects.toThrow("offline");
-      await workspace.ensureReady();
-      expect(content).toBe("newer edit");
-
-      database.sql.exec("UPDATE relay_room SET workspace_restore_pending = 1");
-      write.mockRejectedValueOnce(new Error("restore failed"));
-      await expect(workspace.ensureReady()).rejects.toThrow("restore failed");
-      await workspace.ensureReady();
-      expect(content).toBe("old checkpoint");
-    } finally {
-      database.close();
-    }
-  });
-
-  it("does not replace the repository when a Railway probe fails", async () => {
-    const transportError = new Error("Railway GraphQL request failed with HTTP 503");
-
-    const database = sqliteStorage();
-    database.sql
-      .exec(`CREATE TABLE relay_room (singleton INTEGER PRIMARY KEY, room_id TEXT, repository TEXT, branch TEXT, commit_sha TEXT, workspace_status TEXT, workspace_error TEXT);
-      INSERT INTO relay_room VALUES (1, 'room-1', 'aranlucas/multiplayer-chat', 'main', 'abc123', 'ready', NULL);`);
-    const storage = { sql: database.sql };
-    const sandbox = new RailwayRoomSandbox(storage, {});
-    vi.spyOn(sandbox, "configured", "get").mockReturnValue(true);
-    const exec = vi.spyOn(sandbox, "exec").mockRejectedValue(transportError);
-    const workspace = new RepositoryWorkspace(storage, {}, sandbox);
-
-    await expect(workspace.ensureReady()).rejects.toBe(transportError);
-
-    expect(exec).toHaveBeenCalledOnce();
-    expect(exec).not.toHaveBeenCalledWith(expect.stringContaining("rm -rf"), expect.anything());
-    database.close();
   });
 });
 
@@ -99,7 +25,7 @@ describe("published workspace association", () => {
 
     const { sql } = sqliteStorage(database);
 
-    const workspace = new RepositoryWorkspace({ sql }, {});
+    const workspace = new RepositoryWorkspace({ sql });
 
     try {
       for (const changes of [
@@ -185,92 +111,6 @@ describe("published workspace association", () => {
   });
 });
 
-describe("RepositoryWorkspace checkpoint ownership", () => {
-  it("keeps the executable bit of an untracked sandbox file in the publication snapshot", async () => {
-    const database = sqliteStorage();
-
-    try {
-      database.sql.exec(
-        "CREATE TABLE relay_room (singleton INTEGER PRIMARY KEY, commit_sha TEXT, workspace_revision INTEGER); INSERT INTO relay_room VALUES(1,'base',1)",
-      );
-      const sandbox = new RailwayRoomSandbox(database, {});
-      vi.spyOn(sandbox, "configured", "get").mockReturnValue(true);
-      vi.spyOn(sandbox, "exec").mockImplementation((command) =>
-        Promise.resolve({
-          success: true,
-          exitCode: 0,
-          stderr: "",
-          truncated: false,
-          timedOut: false,
-          stdout: command.startsWith("git ls-files")
-            ? "run\0"
-            : command.includes("test -x")
-              ? "executable"
-              : "",
-        }),
-      );
-      vi.spyOn(sandbox, "readFile").mockResolvedValue("echo ok");
-      const workspace = new RepositoryWorkspace(database, {}, sandbox);
-      await workspace.syncSandboxChanges();
-      vi.spyOn(workspace, "ensureReady").mockResolvedValue({
-        repository: "owner/repo",
-        branch: "main",
-        commitSHA: "base",
-        directory: "/workspace",
-      });
-      expect((await workspace.pullRequestWorkspace()).changes).toEqual([
-        { path: "run", content: "echo ok", executable: true },
-      ]);
-    } finally {
-      database.close();
-    }
-  });
-
-  it("does not overwrite newer edits if ownership changes during a sandbox read", async () => {
-    const database = sqliteStorage();
-    database.sql
-      .exec(`CREATE TABLE relay_room (singleton INTEGER PRIMARY KEY, room_id TEXT, repository TEXT, branch TEXT, commit_sha TEXT, workspace_status TEXT);
-      INSERT INTO relay_room VALUES (1, 'room-1', 'owner/repo', 'main', 'base', 'ready');`);
-    const storage = { sql: database.sql };
-    const sandbox = new RailwayRoomSandbox(storage, {});
-    vi.spyOn(sandbox, "configured", "get").mockReturnValue(true);
-    vi.spyOn(sandbox, "exec").mockImplementation((command) =>
-      Promise.resolve({
-        success: true,
-        exitCode: 0,
-        stderr: "",
-        truncated: false,
-        timedOut: false,
-        stdout: command.startsWith("git diff") ? "M\0feature.ts\0" : "",
-      }),
-    );
-    const file = deferred<string>();
-    const reading = deferred<void>();
-    vi.spyOn(sandbox, "readFile").mockImplementation(() => {
-      reading.resolve();
-
-      return file.promise;
-    });
-    const workspace = new RepositoryWorkspace(storage, {}, sandbox);
-    let current = true;
-
-    try {
-      const checkpoint = workspace.syncSandboxChanges(() => current);
-      await reading.promise;
-      current = false;
-      workspace.syncNativeAgentChanges([{ path: "feature.ts", content: "newer edits" }]);
-      file.resolve("stale edits");
-      expect(await checkpoint).toEqual([{ path: "feature.ts", content: "stale edits" }]);
-      expect(
-        database.sql.exec<WorkspaceContentRow>("SELECT content FROM relay_workspace_changes").one()
-          .content,
-      ).toBe("newer edits");
-    } finally {
-      database.close();
-    }
-  });
-});
-
 function tarEntry(name: string, content: string, type = "0") {
   const encoder = new TextEncoder();
   const data = encoder.encode(content);
@@ -306,7 +146,7 @@ describe("GitHub archive workspace", () => {
               new Response(archive.stream().pipeThrough(new CompressionStream("gzip"))),
             ),
         );
-        const workspace = new RepositoryWorkspace(database, {}, undefined, limits);
+        const workspace = new RepositoryWorkspace(database, limits);
         expect(await workspace.search("next")).toContain("partial workspace");
         expect(await workspace.search("é")).toContain("./a:1:1:é");
 
@@ -323,6 +163,52 @@ describe("GitHub archive workspace", () => {
       }
     },
   );
+
+  it("opens a room that worked in a Railway sandbox and keeps its saved edits", async () => {
+    const database = sqliteStorage();
+
+    try {
+      // As Relay left them: ready at a pinned commit, edits saved without originals, no imported files.
+      database.sql.exec(
+        `CREATE TABLE relay_room(singleton INTEGER PRIMARY KEY,repository TEXT,branch TEXT,commit_sha TEXT,workspace_status TEXT,workspace_error TEXT,railway_sandbox_id TEXT,workspace_restore_pending INTEGER,workspace_revision INTEGER);
+        CREATE TABLE relay_workspace_changes(path TEXT PRIMARY KEY,original TEXT NOT NULL,content TEXT NOT NULL,executable INTEGER NOT NULL DEFAULT 0,deleted INTEGER NOT NULL DEFAULT 0);
+        INSERT INTO relay_room VALUES(1,'owner/repo','main','pinned','ready',NULL,'gone-sandbox',1,3);
+        INSERT INTO relay_workspace_changes VALUES('a','','edited',0,0),('b','','',0,1)`,
+      );
+
+      const archive = new Blob([
+        tarEntry("root/a", "one"),
+        tarEntry("root/b", "two"),
+        tarEntry("root/c", "three"),
+      ]);
+
+      const fetchArchive = vi
+        .fn<typeof fetch>()
+        .mockResolvedValue(
+          new Response(archive.stream().pipeThrough(new CompressionStream("gzip"))),
+        );
+
+      vi.stubGlobal("fetch", fetchArchive);
+      const workspace = new RepositoryWorkspace(database);
+      const published = await workspace.pullRequestWorkspace();
+
+      expect(fetchArchive.mock.calls.map(([url]) => url)).toEqual([
+        "https://codeload.github.com/owner/repo/tar.gz/pinned",
+      ]);
+      expect(published).toMatchObject({ commitSHA: "pinned", workspaceRevision: 3 });
+      expect(published.changes).toEqual([
+        { path: "a", content: "edited" },
+        { path: "b", content: null },
+      ]);
+      expect(workspace.files().map((file) => [file.path, workspace.readFile(file.path)])).toEqual([
+        ["a", "edited"],
+        ["c", "three"],
+      ]);
+    } finally {
+      vi.unstubAllGlobals();
+      database.close();
+    }
+  });
 
   it("uses a byte-counted pax path only for the following entry at the exact limits", async () => {
     const name = "é".repeat(60);

@@ -16,24 +16,11 @@ function env(overrides: Partial<RoomEnv>): RoomEnv {
     OPENCODE_PROVIDER: "opencode-zen",
     OPENCODE_MODEL: "opencode/mimo-v2.5-free",
     OPENCODE_ZEN_API_KEY: "zen-test-key",
-    RAILWAY_ENVIRONMENT_ID: "railway-environment",
-    RAILWAY_TOKEN: "railway-project-token",
     ...overrides,
   };
 }
 
 describe("hasLiveOpenCode", () => {
-  it("requires Railway sandbox access", () => {
-    expect(hasLiveOpenCode(env({ RAILWAY_ENVIRONMENT_ID: undefined }))).toBe(false);
-    expect(hasLiveOpenCode(env({ RAILWAY_TOKEN: undefined }))).toBe(false);
-    expect(liveOpenCodeConfigurationError(env({ RAILWAY_ENVIRONMENT_ID: undefined }))).toBe(
-      "The Railway environment ID is not configured.",
-    );
-    expect(liveOpenCodeConfigurationError(env({ RAILWAY_TOKEN: undefined }))).toBe(
-      "A Railway project or API token is not configured.",
-    );
-  });
-
   it("requires the configured OpenRouter API key", () => {
     const openRouterEnv = env({
       OPENCODE_PROVIDER: "openrouter",
