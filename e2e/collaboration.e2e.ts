@@ -134,6 +134,8 @@ test("a late joiner catches up while someone works, leaves, and returns to what 
   await screen.getByRole("button", "Dismiss catch-up").tap();
   await browser.reload();
   await expect(composer).toHaveValue("Bob is still typing");
+  // The room has loaded, so the summary had its chance to open.
+  await expect(browser.locator(".decision-card")).toHaveCount(3);
   await expect(panel).toHaveCount(0);
 
   // Bob disconnects. He returns to what happened without him, not to the whole room again.

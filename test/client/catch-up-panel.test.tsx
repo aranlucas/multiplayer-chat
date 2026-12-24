@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { useEffect } from "react";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { App, type AppDependencies } from "@/client/app";
@@ -102,10 +103,16 @@ const actions: ReturnType<AppDependencies["useRoom"]>["actions"] = {
   resolveBriefReview: ok,
 };
 
-function app(state: RoomState) {
+const noHandoff: AppDependencies["usePreviewHandoff"] = () => ({
+  transitioning: false,
+  error: undefined,
+  retry: () => {},
+});
+
+function app(state: RoomState, usePreviewHandoff = noHandoff) {
   const dependencies: AppDependencies = {
     useRoom: () => ({ state, actions }),
-    usePreviewHandoff: () => ({ transitioning: false, error: undefined, retry: () => {} }),
+    usePreviewHandoff,
     useGitHub: () => ({
       state: { configured: false, authenticated: false, loading: false, creating: false },
       connect: () => {},
@@ -220,4 +227,48 @@ it("remembers a dismissal, returns focus, and reopens on demand", () => {
 
   fireEvent.click(screen.getAllByRole("button", { name: "Catch up" })[0]);
   expect(document.activeElement).toBe(within(panel()).getByRole("heading", { level: 2 }));
+});
+
+it("records the event that starts a preview handoff before the handoff copies the mark", () => {
+  const carried: Array<number | undefined> = [];
+
+  const useHandoffProbe: AppDependencies["usePreviewHandoff"] = ({ revision }) => {
+    useEffect(() => {
+      if (revision) {
+        carried.push(readSeen(seenKey)?.seq);
+      }
+    }, [revision]);
+
+    return noHandoff({ ...bootstrap, draft: "", mobileTab: "transcript" });
+  };
+
+  writeSeen(seenKey, { seq: 1, at: 1 });
+  const before = roomState([prompt(1)]);
+  const view = render(app(before, useHandoffProbe));
+
+  const ready: TimelineEvent = {
+    seq: 2,
+    id: "deployment:r1:ready",
+    kind: "system",
+    createdAt: 2,
+    payload: { type: "deployment", status: "ready", text: "Revision 1 preview is ready" },
+  };
+
+  const room = before.room && {
+    ...before.room,
+    latestRevision: {
+      id: "r1",
+      sequence: 1,
+      workspaceRevision: 1,
+      commitSHA: "abc",
+      status: "ready" as const,
+      previewURL: "https://preview.example",
+      createdAt: 2,
+      updatedAt: 2,
+    },
+  };
+
+  view.rerender(app(roomState([prompt(1), ready], { room }), useHandoffProbe));
+
+  expect(carried).toEqual([2]);
 });
