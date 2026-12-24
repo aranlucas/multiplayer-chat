@@ -207,6 +207,15 @@ describe("decisions", () => {
     expect(summary.people[0].text).toBe("sent 1 prompt, recorded 3 decisions");
   });
 
+  it("links a decision to the row that merged its source event", () => {
+    const source = room(tool(1, "call", "edit", { path: "a.ts" }), {
+      decisions: [decision("sourced", 3, { sourceEventID: "event-2" })],
+    });
+
+    expect(source.events).toHaveLength(1);
+    expect(summarizeRoom(source).decisions[0].eventID).toBe(source.events[0].id);
+  });
+
   it("says when older decisions were not sent, unless the reader already saw past them", () => {
     const decisions = Array.from({ length: SNAPSHOT_DECISION_LIMIT }, (_, index) =>
       decision(String(index), index + 1),

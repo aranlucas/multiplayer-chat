@@ -49,6 +49,7 @@ import {
   SNAPSHOT_DECISION_LIMIT,
   SNAPSHOT_EVENT_LIMIT,
   parseClientMessage,
+  requestEnvelopeSchema,
   queuedPrompts,
   type BriefReviewComment,
   type ClientMessage,
@@ -1037,6 +1038,8 @@ export class AgentRoomCore {
       return;
     }
 
+    let requestID: string | undefined;
+
     try {
       if (attachment.sessionId && !(await this.activeSession(attachment))) {
         socket.close(4000, "Rejoin the room");
@@ -1045,12 +1048,15 @@ export class AgentRoomCore {
       }
 
       const text = raw instanceof ArrayBuffer ? new TextDecoder().decode(raw) : raw;
-      const message = parseClientMessage(JSON.parse(text));
+      const received: unknown = JSON.parse(text);
+      ({ requestID } = requestEnvelopeSchema.parse(received));
+      const message = parseClientMessage(received);
       await this.handleClientMessage(socket, attachment.participant, message);
     } catch (error) {
       this.send(socket, {
         type: "error",
         message: error instanceof Error ? error.message : "Invalid message",
+        requestID,
       });
     }
   }

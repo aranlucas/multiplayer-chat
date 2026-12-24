@@ -418,6 +418,9 @@ const clientMessageSchema = z.discriminatedUnion("type", [
 // WebSocket JSON enters here and is validated against the complete discriminated wire contract.
 export const parseClientMessage = clientMessageSchema.parse.bind(clientMessageSchema);
 
+/** Read before the rest is validated, so a refusal can name the request it answers. */
+export const requestEnvelopeSchema = z.object({ requestID: requestIDSchema }).catch({});
+
 export const actorSchema = z.object({
   id: z.string(),
   name: z.string(),

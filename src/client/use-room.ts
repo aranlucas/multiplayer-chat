@@ -26,7 +26,10 @@ import type {
   ServerMessage,
   TimelineEvent,
 } from "../shared/protocol";
-import { coalesceTimelineEvents, type RoomEvent } from "./coalesce-events";
+import { coalesceTimelineEvents, snapshotRows, type RoomEvent } from "./coalesce-events";
+import { createPendingSaves, type SaveOutcome } from "./pending-saves";
+
+export type NewDecision = Pick<RoomDecision, "text" | "rationale" | "sourceEventID">;
 
 export interface RoomState {
   room?: RoomInfo;
@@ -147,6 +150,7 @@ export function useRoom(
 ) {
   const [state, setState] = useState<RoomState>(initialState);
   const socketRef = useRef<WebSocket | null>(null);
+  const [saves] = useState(createPendingSaves);
 
   const handleMessage = useCallback((message: ServerMessage) => {
     setState((current) => {
@@ -157,7 +161,7 @@ export function useRoom(
           viewer: message.viewer,
           models: message.models,
           participants: message.participants,
-          events: coalesceTimelineEvents(message.events),
+          events: snapshotRows(message.events),
           // Numbering can start after 1 in an old room, so a full snapshot is needed as well.
           olderEvents: message.events.length >= SNAPSHOT_EVENT_LIMIT && message.events[0].seq > 1,
           permissions: message.permissions,
@@ -213,6 +217,10 @@ export function useRoom(
       {
         onSocket: (socket) => {
           socketRef.current = socket;
+
+          if (!socket) {
+            saves.disconnected();
+          }
         },
         onConnection: (connection) =>
           setState((current) =>
@@ -220,7 +228,11 @@ export function useRoom(
               ? { ...current, connection, synced: false, error: undefined }
               : { ...current, connection, synced: false },
           ),
-        onMessage: handleMessage,
+        onMessage: (message) => {
+          if (!saves.answered(message)) {
+            handleMessage(message);
+          }
+        },
         onInvalidMessage: () =>
           setState((current) => ({ ...current, error: "Received an unreadable room event" })),
         onRejected: (reason, message) =>
@@ -234,17 +246,12 @@ export function useRoom(
     );
 
     return subscription;
-  }, [controlOrigin, handleMessage, id, name, roomID]);
+  }, [controlOrigin, handleMessage, id, name, roomID, saves]);
 
-  const send = useCallback((message: ClientMessage) => {
+  const transmit = useCallback((message: ClientMessage) => {
     const socket = socketRef.current;
 
     if (!socket || socket.readyState !== WebSocket.OPEN) {
-      setState((current) => ({
-        ...current,
-        error: "The room is reconnecting. Your message was not sent.",
-      }));
-
       return false;
     }
 
@@ -252,6 +259,22 @@ export function useRoom(
 
     return true;
   }, []);
+
+  const send = useCallback(
+    (message: ClientMessage) => {
+      const sent = transmit(message);
+
+      if (!sent) {
+        setState((current) => ({
+          ...current,
+          error: "The room is reconnecting. Your message was not sent.",
+        }));
+      }
+
+      return sent;
+    },
+    [transmit],
+  );
 
   const actions = useMemo(
     () => ({
@@ -323,14 +346,18 @@ export function useRoom(
           requestID: crypto.randomUUID(),
         });
       },
-      createDecision(this: void, text: string, rationale?: string, sourceEventID?: string) {
-        return send({
-          type: "decision.create",
-          text,
-          rationale,
-          sourceEventID,
-          requestID: crypto.randomUUID(),
-        });
+      createDecision(this: void, decision: NewDecision, report: (outcome: SaveOutcome) => void) {
+        const requestID = crypto.randomUUID();
+
+        // Waiting starts first: sending can already reveal that the connection is gone.
+        saves.expect(requestID, report);
+
+        if (!transmit({ type: "decision.create", ...decision, requestID })) {
+          saves.settle(requestID, {
+            saved: false,
+            reason: "The room is reconnecting. This was not sent; record it again in a moment.",
+          });
+        }
       },
       startBriefReview(this: void) {
         return send({
@@ -354,7 +381,7 @@ export function useRoom(
         });
       },
     }),
-    [send],
+    [saves, send, transmit],
   );
 
   return { state, actions };

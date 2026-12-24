@@ -1,7 +1,13 @@
 import { jsonRecord, type JsonRecord } from "@/shared/json-value";
 import { describe, expect, it } from "vitest";
 import type { TimelineEvent } from "@/shared/protocol";
-import { coalesceTimelineEvents } from "@/client/coalesce-events";
+import {
+  coalesceTimelineEvents,
+  rowContaining,
+  snapshotRows,
+  storedEventID,
+} from "@/client/coalesce-events";
+import { streamEventID } from "@/shared/stream-event";
 
 function raw(seq: number, type: string, data: JsonRecord): TimelineEvent {
   return {
@@ -236,5 +242,55 @@ describe("coalesceTimelineEvents", () => {
         answer: { q0: ["Document API/protocol"] },
       },
     });
+  });
+});
+
+describe("the stored events behind a row", () => {
+  const call = { sessionID: "ses", assistantMessageID: "msg", callID: "call", tool: "edit" };
+  const part = { sessionID: "ses", assistantMessageID: "msg", ordinal: 0 };
+
+  it("are the ones the room sent for a tool call or a question, however they arrived", () => {
+    const loaded = snapshotRows([
+      raw(1, "session.tool.called", call),
+      raw(2, "form.created", { id: "frm" }),
+    ]);
+
+    const rows = coalesceTimelineEvents([
+      ...loaded,
+      raw(3, "session.tool.success", call),
+      raw(4, "form.replied", { id: "frm" }),
+    ]);
+
+    expect(rows).toHaveLength(2);
+    expect(rows.map((row) => storedEventID(rows, row.id))).toEqual(["event-1", "event-2"]);
+    expect(rowContaining(rows, "event-3")).toBe(rows[0]);
+    expect(rowContaining(rows, "event-4")).toBe(rows[1]);
+  });
+
+  it("is the part's shared ID for a reply streaming in, whose fragments are not stored", () => {
+    const rows = coalesceTimelineEvents([
+      raw(1, "session.text.delta", { ...part, delta: "Half " }),
+      raw(1, "session.text.delta", { ...part, delta: "done" }),
+    ]);
+
+    expect(storedEventID(rows, rows[0].id)).toBe(streamEventID("session.text.delta", part));
+    expect(rowContaining(rows, "event-1")).toBeUndefined();
+  });
+
+  it("are the fragments' own IDs for a reply recorded before parts shared one", () => {
+    const rows = snapshotRows([
+      raw(1, "session.text.delta", { ...part, delta: "Half " }),
+      raw(2, "session.text.ended", { ...part, text: "Half done" }),
+    ]);
+
+    expect(storedEventID(rows, rows[0].id)).toBe("event-1");
+    expect(rowContaining(rows, "event-2")).toBe(rows[0]);
+  });
+
+  it("is the event itself for an unmerged row, and nothing for a row that is not loaded", () => {
+    const rows = snapshotRows([raw(1, "session.idle", {})]);
+
+    expect(storedEventID(rows, "event-1")).toBe("event-1");
+    expect(storedEventID(rows, "event-9")).toBeUndefined();
   });
 });

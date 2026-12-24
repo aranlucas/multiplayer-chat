@@ -156,6 +156,41 @@ test("a late joiner catches up while someone works, leaves, and returns to what 
   await expect(panel).toHaveCount(0);
 });
 
+test("a decision links to the agent's tool call the maintainer selected, for everyone", async ({
+  app,
+  browser,
+  screen,
+}) => {
+  const toolRow = browser.locator(".activity-row").filter({ hasText: "src/draft.ts" }).last();
+  const selected = browser.locator(".transcript-event.is-selected");
+  const source = screen.getByRole("button", "View source");
+
+  await app.open("/?name=Alice");
+  await screen.getByRole("button", "Start a thread").first().tap();
+  await screen.getByLabel("Ask or steer the agent").fill("Edit src/draft.ts");
+  await browser.keyboard.press("Enter");
+  await expect(browser.locator(".transcript-event").first()).toContainText("Edit src/draft.ts");
+  await browser.reload();
+  await expect(toolRow).toContainText("edit");
+  await toolRow.tap();
+
+  await screen.getByRole("button", "Record", { exact: true }).tap();
+  await browser.locator(".decision-form textarea").first().fill("Keep drafts per person");
+  await expect(screen.getByText("Linked to selected timeline event")).toBeVisible();
+  await screen.getByRole("button", "Record decision").tap();
+  await expect(browser.locator(".decision-card")).toContainText("Keep drafts per person");
+  await expect(browser.locator(".decision-form")).toHaveCount(0);
+
+  // Someone else follows the link on their own copy of the transcript.
+  const link = new URL(await browser.url());
+  link.search = "?name=Bob";
+  await browser.newTab();
+  await browser.goto(link.href);
+  await source.tap();
+  await expect(selected).toContainText("src/draft.ts");
+  await expect(selected).toContainText("edit");
+});
+
 test("demo shows the merged PR and its published revision across reloads", async ({
   app,
   browser,

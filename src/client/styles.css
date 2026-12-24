@@ -1814,6 +1814,11 @@ pre {
   justify-self: end;
 }
 
+.decision-save:disabled {
+  cursor: progress;
+  opacity: 0.6;
+}
+
 .decision-list {
   display: grid;
   gap: 8px;
