@@ -24,7 +24,7 @@ A browser link joins a room; when the live agent can run, participants sign in w
 
 ## Capabilities and Constraints
 
-Preserve the room protocol, role permissions, preview readiness and exact-commit handoff, GitHub publication, Steer/Queue semantics, reconnect behavior and participant-scoped drafts. Live services depend on configured Cloudflare, Railway, model-provider and GitHub access; local tests do not prove those services are available. No pricing, customer or performance evidence is established.
+Preserve the room protocol, role permissions, preview readiness and exact-commit handoff, GitHub publication, Steer/Queue semantics, reconnect behavior and participant-scoped drafts. Live services depend on configured Cloudflare, model-provider and GitHub access; local tests do not prove those services are available. No pricing, customer or performance evidence is established.
 
 ## Brand Commitments
 

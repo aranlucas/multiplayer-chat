@@ -2,24 +2,18 @@ import { DurableObject } from "cloudflare:workers";
 import { OpenCodeWorkerd } from "@opencode/sdk/workerd";
 import { AgentRoomCore } from "./agent-room-core";
 import { openCodeConfiguration, type WorkerEnv } from "./opencode";
-import { railwayTools } from "./railway-tools";
+import { workspaceTools } from "./workspace-tools";
 
 export class AgentRoom extends DurableObject<WorkerEnv> {
   private readonly core: AgentRoomCore;
   constructor(ctx: DurableObjectState, env: WorkerEnv) {
     super(ctx, env);
     this.core = new AgentRoomCore(ctx, env, {
-      createHost: (sandbox, workspace) =>
+      createHost: (shell, workspace) =>
         OpenCodeWorkerd.create({
           storage: ctx.storage,
           config: openCodeConfiguration(env),
-          plugins: [
-            railwayTools({
-              sandbox,
-              ensureWorkspace: () => workspace.ensureReady(),
-              checkpointWorkspace: () => workspace.syncSandboxChanges(),
-            }),
-          ],
+          plugins: [workspaceTools({ shell, workspace })],
         }),
     });
   }

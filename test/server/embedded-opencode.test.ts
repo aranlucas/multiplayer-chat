@@ -58,8 +58,8 @@ describe("EmbeddedOpenCodeRunner.turn", () => {
 
     const runner = new EmbeddedOpenCodeRunner(
       Promise.resolve(host),
-      { ensureReady: vi.fn(), syncSandboxChanges: vi.fn().mockResolvedValue([]) },
-      { killActive: vi.fn() },
+      { ensureReady: vi.fn(), changes: vi.fn().mockReturnValue([]) },
+      { interrupt: vi.fn() },
     );
 
     const events = vi.fn();
@@ -95,8 +95,8 @@ describe("EmbeddedOpenCodeRunner.turn", () => {
 
     const runner = new EmbeddedOpenCodeRunner(
       Promise.resolve(host),
-      { ensureReady: vi.fn(), syncSandboxChanges: vi.fn().mockResolvedValue(changes) },
-      { killActive: vi.fn() },
+      { ensureReady: vi.fn(), changes: vi.fn().mockReturnValue(changes) },
+      { interrupt: vi.fn() },
     );
 
     const events = vi.fn();
@@ -119,7 +119,7 @@ describe("EmbeddedOpenCodeRunner.turn", () => {
 
       const workspace = {
         ensureReady: vi.fn().mockResolvedValue(undefined),
-        syncSandboxChanges: vi.fn().mockResolvedValue(changes),
+        changes: vi.fn().mockReturnValue(changes),
       };
 
       const opencode = hostFixture({
@@ -136,10 +136,10 @@ describe("EmbeddedOpenCodeRunner.turn", () => {
         },
       });
 
-      const sandbox = { killActive: vi.fn().mockResolvedValue(undefined) };
+      const shell = { interrupt: vi.fn() };
       const onEvent = vi.fn();
 
-      const runner = new EmbeddedOpenCodeRunner(Promise.resolve(opencode), workspace, sandbox);
+      const runner = new EmbeddedOpenCodeRunner(Promise.resolve(opencode), workspace, shell);
 
       try {
         await expect(
@@ -158,7 +158,7 @@ describe("EmbeddedOpenCodeRunner.turn", () => {
         expect(vi.mocked(opencode.sessions.interrupt).mock.calls).toEqual(
           isCurrent ? [[{ sessionID: "session-1" }]] : [],
         );
-        expect(sandbox.killActive).toHaveBeenCalledTimes(isCurrent ? 1 : 0);
+        expect(shell.interrupt).toHaveBeenCalledTimes(isCurrent ? 1 : 0);
         expect(onEvent).toHaveBeenCalledWith({ type: "changes", changes });
         expect(vi.mocked(opencode.sessions.prompt).mock.calls[0][1]?.signal).toBe(
           vi.mocked(opencode.sessions.wait).mock.calls[0][1]?.signal,
@@ -175,7 +175,7 @@ describe("EmbeddedOpenCodeRunner.turn", () => {
 
     const workspace = {
       ensureReady: vi.fn().mockResolvedValue(undefined),
-      syncSandboxChanges: vi.fn().mockResolvedValue(changes),
+      changes: vi.fn().mockReturnValue(changes),
     };
 
     const opencode = hostFixture({
@@ -190,7 +190,7 @@ describe("EmbeddedOpenCodeRunner.turn", () => {
     const onEvent = vi.fn();
 
     const runner = new EmbeddedOpenCodeRunner(Promise.resolve(opencode), workspace, {
-      killActive: vi.fn().mockResolvedValue(undefined),
+      interrupt: vi.fn(),
     });
 
     await expect(
@@ -205,7 +205,7 @@ describe("EmbeddedOpenCodeRunner.turn", () => {
       ),
     ).rejects.toBe(failure);
 
-    expect(workspace.syncSandboxChanges).toHaveBeenCalledOnce();
+    expect(workspace.changes).toHaveBeenCalledOnce();
     expect(onEvent).not.toHaveBeenCalledWith({ type: "accepted" });
     expect(onEvent).toHaveBeenCalledWith({ type: "changes", changes });
   });
@@ -213,7 +213,7 @@ describe("EmbeddedOpenCodeRunner.turn", () => {
   it("keeps a provider's string failure and cause after checkpointing", async () => {
     const workspace = {
       ensureReady: vi.fn().mockResolvedValue(undefined),
-      syncSandboxChanges: vi.fn().mockResolvedValue([]),
+      changes: vi.fn().mockReturnValue([]),
     };
 
     const opencode = hostFixture({
@@ -221,7 +221,7 @@ describe("EmbeddedOpenCodeRunner.turn", () => {
     });
 
     const runner = new EmbeddedOpenCodeRunner(Promise.resolve(opencode), workspace, {
-      killActive: vi.fn().mockResolvedValue(undefined),
+      interrupt: vi.fn(),
     });
 
     await expect(
@@ -232,7 +232,7 @@ describe("EmbeddedOpenCodeRunner.turn", () => {
         model: "openrouter/model",
       }),
     ).rejects.toMatchObject({ message: "Provider failed", cause: "Provider failed" });
-    expect(workspace.syncSandboxChanges).toHaveBeenCalledOnce();
+    expect(workspace.changes).toHaveBeenCalledOnce();
   });
 
   it("interrupts a pending prompt and checkpoints when the event stream fails", async () => {
@@ -240,7 +240,7 @@ describe("EmbeddedOpenCodeRunner.turn", () => {
 
     const workspace = {
       ensureReady: vi.fn().mockResolvedValue(undefined),
-      syncSandboxChanges: vi.fn().mockResolvedValue([]),
+      changes: vi.fn().mockReturnValue([]),
     };
 
     const opencode = hostFixture({
@@ -280,7 +280,7 @@ describe("EmbeddedOpenCodeRunner.turn", () => {
     });
 
     const runner = new EmbeddedOpenCodeRunner(Promise.resolve(opencode), workspace, {
-      killActive: vi.fn().mockResolvedValue(undefined),
+      interrupt: vi.fn(),
     });
 
     await expect(
@@ -294,7 +294,7 @@ describe("EmbeddedOpenCodeRunner.turn", () => {
 
     expect(opencode.sessions.interrupt).toHaveBeenCalledWith({ sessionID: "session-1" });
     expect(opencode.sessions.wait).not.toHaveBeenCalled();
-    expect(workspace.syncSandboxChanges).toHaveBeenCalledOnce();
+    expect(workspace.changes).toHaveBeenCalledOnce();
   });
 });
 

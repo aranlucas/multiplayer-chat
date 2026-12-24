@@ -56,7 +56,6 @@ export interface RoomInfo {
   repository: string;
   branch: string;
   commitSHA?: string;
-  workspaceDeferred?: boolean;
   workspaceStatus: "cloning" | "ready" | "error";
   workspaceError?: string;
   agentStatus: "idle" | "running" | "paused" | "error";
@@ -452,7 +451,6 @@ const roomSchema = z.object({
   repository: z.string(),
   branch: z.string(),
   commitSHA: z.string().optional(),
-  workspaceDeferred: z.boolean().optional(),
   workspaceStatus: z.enum(["cloning", "ready", "error"]),
   workspaceError: z.string().optional(),
   agentStatus: z.enum(["idle", "running", "paused", "error"]),

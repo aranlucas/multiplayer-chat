@@ -85,7 +85,7 @@ describe("runSimulatedTurn", () => {
       },
     ]);
     expect(payloads.at(-1)?.type).toBe("text");
-    expect(payloads.at(-1)?.text).toMatch(/abcdef123456.*Railway Sandbox/);
+    expect(payloads.at(-1)?.text).toMatch(/abcdef123456.*Workers-native GitHub snapshot/);
   });
 
   it("labels a GitHub snapshot workspace and a no-match search", async () => {

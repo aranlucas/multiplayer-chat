@@ -4,11 +4,19 @@ import { Plugin } from "@opencode/plugin";
 import { OpenCodeWorkerd } from "@opencode/sdk/workerd";
 import { EmbeddedOpenCodeRunner, openCodeHost } from "@/server/embedded-opencode";
 import { openCodeConfiguration } from "@/server/opencode";
+import { RepositoryWorkspace } from "@/server/workspace";
+import { WorkspaceShell } from "@/server/workspace-shell";
+import { workspaceTools } from "@/server/workspace-tools";
 
 interface GatewayRequest {
   url: string;
   headers: Record<string, string>;
+  tools: string[];
 }
+
+const modelRequestSchema = z.object({
+  tools: z.array(z.object({ function: z.object({ name: z.string() }) })).default([]),
+});
 
 // All SDK operations in this fixture are in-process. Provider requests are captured
 // by the plugin below; this final guard prevents accidental external inference.
@@ -63,7 +71,7 @@ const plugin = Plugin.define({
       blockedSessions.add(event.sessionID);
       throw new Error("Prompt stopped by the regression test plugin");
     });
-    await ctx.session.hook("http.request", (event) => {
+    await ctx.session.hook("http.request", async (event) => {
       if (!gatewaySessions.has(event.sessionID)) {
         throw new Error("Unexpected model request in the SDK regression fixture");
       }
@@ -72,6 +80,9 @@ const plugin = Plugin.define({
         gatewayRequests.set(event.sessionID, {
           url: event.request.url,
           headers: Object.fromEntries(event.request.headers),
+          tools: modelRequestSchema
+            .parse(await event.request.clone().json())
+            .tools.map((tool) => tool.function.name),
         });
       }
 
@@ -88,12 +99,14 @@ export class OpenCodeTestHost extends DurableObject<TestEnv> {
 
   constructor(ctx: DurableObjectState, env: TestEnv) {
     super(ctx, env);
+    const workspace = new RepositoryWorkspace(ctx.storage);
+    const shell = new WorkspaceShell(workspace);
     this.host = ctx.blockConcurrencyWhile(() =>
       OpenCodeWorkerd.create({
         storage: ctx.storage,
         config: ctx.id.name === ZEROROUTER_HOST ? zeroRouterConfiguration : gatewayConfiguration,
         models: { fetch: false },
-        plugins: [plugin],
+        plugins: [workspaceTools({ shell, workspace }), plugin],
       }),
     );
     this.runner = new EmbeddedOpenCodeRunner(
@@ -101,9 +114,9 @@ export class OpenCodeTestHost extends DurableObject<TestEnv> {
       {
         ensureReady: () =>
           Promise.reject(new Error("Form operations must not initialize the workspace")),
-        syncSandboxChanges: () => Promise.resolve([]),
+        changes: () => [],
       },
-      { killActive: async () => {} },
+      { interrupt: () => {} },
     );
   }
 

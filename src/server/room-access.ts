@@ -28,9 +28,6 @@ const LIVE_CONTRIBUTOR_NOTICE =
 
 export interface RoomAccessEnv extends SharedAuthEnv {
   OPENCODE_MODE: "simulation" | "live";
-  RAILWAY_TOKEN?: string;
-  RAILWAY_API_TOKEN?: string;
-  RAILWAY_ENVIRONMENT_ID?: string;
   /** Comma- or space-separated Sidequest subjects that maintain every room and may start live rooms. */
   RELAY_MAINTAINER_SUBS?: string;
   /** Local simulation only: "maintainer" gives signed-out guests maintainer controls. */
@@ -38,7 +35,7 @@ export interface RoomAccessEnv extends SharedAuthEnv {
 }
 
 export interface RoomMode {
-  /** The live agent or the Railway sandbox can run, so joining and steering are restricted. */
+  /** The live agent can run, so joining and steering are restricted. */
   restricted: boolean;
   demo: boolean;
 }
@@ -53,19 +50,8 @@ export type RoomCreation =
 
 const GUEST_ID = /^[\w-]{1,64}$/;
 
-export function railwaySandboxConfigured(
-  env: Pick<RoomAccessEnv, "RAILWAY_TOKEN" | "RAILWAY_API_TOKEN" | "RAILWAY_ENVIRONMENT_ID">,
-): boolean {
-  return Boolean((env.RAILWAY_TOKEN ?? env.RAILWAY_API_TOKEN) && env.RAILWAY_ENVIRONMENT_ID);
-}
-
-/** Simulation with a configured sandbox still runs commands there, so it is restricted too. */
-function restrictedRuntime(env: RoomAccessEnv): boolean {
-  return env.OPENCODE_MODE === "live" || railwaySandboxConfigured(env);
-}
-
 export function roomMode(env: RoomAccessEnv, roomID: string): RoomMode {
-  return { restricted: restrictedRuntime(env), demo: roomID === DEMO_ROOM_ID };
+  return { restricted: env.OPENCODE_MODE === "live", demo: roomID === DEMO_ROOM_ID };
 }
 
 export function maintainerSubs(env: Pick<RoomAccessEnv, "RELAY_MAINTAINER_SUBS">): Set<string> {
@@ -77,7 +63,7 @@ export function participantRole(sub: string | undefined, env: RoomAccessEnv): Pa
     return maintainerSubs(env).has(sub) ? "maintainer" : "contributor";
   }
 
-  return !restrictedRuntime(env) && env.RELAY_SIMULATION_GUEST_ROLE === "maintainer"
+  return env.OPENCODE_MODE !== "live" && env.RELAY_SIMULATION_GUEST_ROLE === "maintainer"
     ? "maintainer"
     : "contributor";
 }
@@ -100,7 +86,7 @@ export function roomCapabilities(
 }
 
 export function roomCreation(env: RoomAccessEnv, sub: string | undefined): RoomCreation {
-  const restricted = restrictedRuntime(env);
+  const restricted = env.OPENCODE_MODE === "live";
 
   if (!signInConfigured(env)) {
     return restricted

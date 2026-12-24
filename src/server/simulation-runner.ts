@@ -38,10 +38,6 @@ export async function runSimulatedTurn(options: SimulatedTurnOptions): Promise<v
   const searchTerm = extractSearchTerm(options.prompt);
   const workspace = await options.workspace.ensureReady();
 
-  const workspaceKind = workspace.directory.startsWith("github://")
-    ? "Workers-native GitHub snapshot"
-    : "Railway Sandbox";
-
   const searchOutput = await options.workspace.search(searchTerm);
 
   const sequence: Array<SimulatedStep> = [
@@ -86,7 +82,7 @@ export async function runSimulatedTurn(options: SimulatedTurnOptions): Promise<v
       delay: 240,
       payload: {
         type: "text",
-        text: `I inspected the real workspace pinned at ${workspace.commitSHA.slice(0, 12)}. The search and diff transcripts above came from the ${workspaceKind}; no repository files were changed.`,
+        text: `I inspected the real workspace pinned at ${workspace.commitSHA.slice(0, 12)}. The search and diff transcripts above came from the Workers-native GitHub snapshot; no repository files were changed.`,
       },
     },
   ];

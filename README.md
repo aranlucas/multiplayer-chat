@@ -5,7 +5,7 @@
 
 ## Bring the whole room into the coding loop.
 
-Relay is a multiplayer coding-agent room. Share one link, watch the agent work, steer it or queue the next turn, review permissions and diffs together, and publish a preview or pull request from the same workspace. It runs OpenCode on Cloudflare Durable Objects, with Railway sandboxes for the repository workspace.
+Relay is a multiplayer coding-agent room. Share one link, watch the agent work, steer it or queue the next turn, review permissions and diffs together, and publish a preview or pull request from the same workspace. It runs OpenCode on Cloudflare Durable Objects, and each room's object also holds its copy of the repository.
 
 ![Relay desktop room](artifacts/relay-desktop-local.png)
 
@@ -31,11 +31,13 @@ Run `pnpm check` for the CI checks. On a fresh Linux machine, first run `pnpm ex
 
 ## Live mode
 
-Set `OPENCODE_MODE=live`, a provider key, a Railway token, and `RAILWAY_ENVIRONMENT_ID`; `.env.schema` lists the options. Sandboxes sleep after 10 idle minutes, which keeps files but stops processes, and are destroyed after 120.
+Set `OPENCODE_MODE=live` and a provider key; `.env.schema` lists the options.
+
+The agent works on the repository's text files in the room's own storage: up to 5,000 files and 20 MB, with larger files (over 500 KB), binaries and symbolic links left out. Its shell is [just-bash](https://github.com/vercel-labs/just-bash), which has text and file commands such as `rg`, `sed` and `find`. It can't run git, Node.js, package managers, builds or tests, so rely on the pull request's CI for those.
 
 ZeroRouter, the production provider, keeps a trace of each request, including room messages and code. Cloudflare AI Gateway logs exclude prompt and response bodies unless `CLOUDFLARE_AI_GATEWAY_LOG_PAYLOADS=true`.
 
-Live mode, and simulation with Railway, require everyone to sign in with a shared account:
+Live mode requires everyone to sign in with a shared account:
 
 1. At [Create client](https://auth.aranlucas.workers.dev/account/operator), register a confidential web client per environment with HTTP Basic, authorization code, PKCE S256, scopes `openid profile email`, no post-logout URL, and callback `<origin>/api/auth/callback/sidequest`. Loopback URLs are not allowed, so local sign-in needs an HTTPS tunnel or staging domain.
 2. Create a D1 database named `relay-auth`, bound as `AUTH_DB`. Set `RELAY_AUTH_DATABASE_ID` to its ID in the build environment and run `pnpm exec cf d1 migrations apply "$RELAY_AUTH_DATABASE_ID"`. Locally, export a separate UUID for both the migration and dev server, and add `--local --persist-to .cloudflare/state`.

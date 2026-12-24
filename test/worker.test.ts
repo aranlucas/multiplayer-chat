@@ -12,14 +12,12 @@ afterEach(() => {
 });
 
 describe("/api/health", () => {
-  it("reports Railway sandbox config presence without calling Railway", async () => {
+  it("reports the configuration without calling any service", async () => {
     const fetchImpl = vi.fn<typeof fetch>();
     vi.stubGlobal("fetch", fetchImpl);
 
     const body: unknown = await readHealth(
       env({
-        RAILWAY_TOKEN: "railway-project-token",
-        RAILWAY_ENVIRONMENT_ID: "railway-environment",
         GITHUB_OAUTH_CLIENT_ID: "client",
         GITHUB_OAUTH_CLIENT_SECRET: "secret",
         GITHUB_SESSION_SECRET: "session-secret",
@@ -31,37 +29,8 @@ describe("/api/health", () => {
       service: "relay-multiplayer-agent",
       opencodeMode: "live",
       opencodeProvider: "opencode-zen",
-      sandboxConfigured: true,
       githubOAuthConfigured: true,
     });
-    expect(fetchImpl).not.toHaveBeenCalled();
-  });
-
-  it("treats a Railway API token as sufficient when the project token is absent", async () => {
-    const body: unknown = await readHealth(
-      env({
-        RAILWAY_TOKEN: undefined,
-        RAILWAY_API_TOKEN: "railway-api-token",
-        RAILWAY_ENVIRONMENT_ID: "railway-environment",
-      }),
-    );
-
-    expect(body).toMatchObject({ sandboxConfigured: true });
-  });
-
-  it.each([
-    ["token", { RAILWAY_TOKEN: undefined, RAILWAY_ENVIRONMENT_ID: "railway-environment" }],
-    [
-      "environment ID",
-      { RAILWAY_TOKEN: "railway-project-token", RAILWAY_ENVIRONMENT_ID: undefined },
-    ],
-  ] as const)("reports the sandbox as unconfigured without a %s", async (_label, overrides) => {
-    const fetchImpl = vi.fn<typeof fetch>();
-    vi.stubGlobal("fetch", fetchImpl);
-
-    const body: unknown = await readHealth(env(overrides));
-
-    expect(body).toMatchObject({ ok: true, sandboxConfigured: false });
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 });
@@ -81,8 +50,6 @@ function env(overrides: Partial<RoomEnv> = {}): RoomEnv {
     OPENCODE_MODEL: "opencode/mimo-v2.5-free",
     OPENCODE_ZEN_API_KEY: "zen-test-key",
     CLOUDFLARE_ACCOUNT_ID: "account",
-    RAILWAY_ENVIRONMENT_ID: "railway-environment",
-    RAILWAY_TOKEN: "railway-project-token",
     ...overrides,
   };
 }
@@ -219,17 +186,9 @@ describe("POST /api/rooms", () => {
     });
   });
 
-  it("treats simulation with a configured sandbox like live mode", async () => {
-    const { create, bindings } = roomNamespace({ ...oauth, OPENCODE_MODE: "simulation" });
-
-    expect((await startThread(bindings, "octocat")).status).toBe(403);
-    expect(create).not.toHaveBeenCalled();
-  });
-
   it("rejects guest administration away from loopback or alongside legacy settings", async () => {
     const local = {
       OPENCODE_MODE: "simulation",
-      RAILWAY_TOKEN: undefined,
       RELAY_SIMULATION_GUEST_ROLE: "maintainer",
     } as const;
 
@@ -245,10 +204,9 @@ describe("POST /api/rooms", () => {
     expect(response.status).toBe(503);
   });
 
-  it("lets anyone start a local simulation room without GitHub or a sandbox", async () => {
+  it("lets anyone start a local simulation room without GitHub", async () => {
     const { create, bindings } = roomNamespace({
       OPENCODE_MODE: "simulation",
-      RAILWAY_TOKEN: undefined,
     });
 
     expect((await startThread(bindings)).status).toBe(201);

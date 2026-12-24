@@ -24,7 +24,6 @@ import {
 import {
   forwardWithViewer,
   maintainerSubs,
-  railwaySandboxConfigured,
   rejectedSocket,
   roomCreation,
   roomMode,
@@ -82,7 +81,6 @@ app.use("*", async (c, next) => {
   if (
     c.env.RELAY_SIMULATION_GUEST_ROLE === "maintainer" &&
     c.env.OPENCODE_MODE === "simulation" &&
-    !railwaySandboxConfigured(c.env) &&
     (!localHostname(new URL(c.req.url).hostname) ||
       "RELAY_MAINTAINERS" in c.env ||
       c.env.AUTH_CLIENT_ID)
@@ -103,7 +101,6 @@ app.get("/api/health", (context) => {
     opencodeMode: context.env.OPENCODE_MODE,
     opencodeProvider: context.env.OPENCODE_PROVIDER,
     opencodeConfigurationError: liveOpenCodeConfigurationError(context.env),
-    sandboxConfigured: railwaySandboxConfigured(context.env),
     githubOAuthConfigured: githubOAuthConfigured(context.env),
   });
 });
