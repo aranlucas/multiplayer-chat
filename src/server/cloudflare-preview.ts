@@ -33,7 +33,7 @@ export function cloudflarePreviewLookup(env: CloudflarePreviewEnv) {
       `${endpoint}${encodeURIComponent(branch)}/deployments?per_page=100`,
       {
         headers: { Authorization: `Bearer ${token}` },
-        redirect: "error",
+        redirect: "manual",
         signal: AbortSignal.timeout(8_000),
       },
     );
