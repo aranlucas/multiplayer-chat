@@ -2402,7 +2402,7 @@ pre {
   }
 
   .mobile-person strong,
-  .mobile-person span,
+  .mobile-person div span,
   .mobile-person em {
     display: block;
   }
