@@ -46,6 +46,9 @@ export class TestRoom extends AgentRoomCore {
   seed(roomID: string, createdBy?: string) {
     this.ensureRoom(roomID, createdBy);
   }
+  join(...args: Parameters<AgentRoomCore["upsertParticipant"]>) {
+    this.upsertParticipant(...args);
+  }
   nativeEvent(...args: Parameters<AgentRoomCore["handleNativeRunnerEvent"]>) {
     this.handleNativeRunnerEvent(...args);
   }

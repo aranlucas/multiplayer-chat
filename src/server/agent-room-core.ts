@@ -1068,7 +1068,7 @@ export class AgentRoomCore {
       );
     }
 
-    this.broadcastPresence();
+    this.broadcastPresence(socket);
   }
 
   async webSocketError(socket: RoomSocket): Promise<void> {
@@ -1928,10 +1928,11 @@ export class AgentRoomCore {
     );
   }
 
-  protected getParticipants(): Participant[] {
+  /** The runtime still lists a socket while its close handler runs, so that one is passed as `closing`. */
+  protected getParticipants(closing?: RoomSocket): Participant[] {
     const onlineIDs = new Set(
       this.ctx.getWebSockets().flatMap((socket) => {
-        const attachment = admittedSocket(socket);
+        const attachment = socket === closing ? undefined : admittedSocket(socket);
 
         return attachment ? [attachment.participant.id] : [];
       }),
@@ -2274,8 +2275,8 @@ export class AgentRoomCore {
     return configuredOpenCodeModels(this.env, this.getRoom().model);
   }
 
-  protected broadcastPresence() {
-    this.broadcast({ type: "presence", participants: this.getParticipants() });
+  protected broadcastPresence(closing?: RoomSocket) {
+    this.broadcast({ type: "presence", participants: this.getParticipants(closing) });
   }
 
   protected broadcastPlanning() {

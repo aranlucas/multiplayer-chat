@@ -201,3 +201,35 @@ test("demo shows the merged PR and its published revision across reloads", async
   await browser.reload();
   await expect(screen.getByText("Merged · r7", { exact: true })).toBeVisible();
 });
+
+test("on a phone each participant's initial sits in the middle of the avatar", async ({
+  app,
+  browser,
+  screen,
+}) => {
+  await browser.setViewport({ width: 390, height: 844 });
+  await app.open("/?name=Alice");
+  await screen.getByRole("button", "Start a thread").first().tap();
+  await screen.getByRole("button", { name: /^People/ }).tap();
+  await expect(browser.locator(".mobile-person .avatar")).toHaveText("A");
+
+  const offCentre = await browser.evaluate(() => {
+    const avatar = document.querySelector(".mobile-person .avatar");
+
+    if (!avatar) {
+      return null;
+    }
+
+    const initial = document.createRange();
+    initial.selectNodeContents(avatar);
+    const text = initial.getBoundingClientRect();
+    const circle = avatar.getBoundingClientRect();
+
+    return Math.max(
+      Math.abs(text.x + text.width / 2 - (circle.x + circle.width / 2)),
+      Math.abs(text.y + text.height / 2 - (circle.y + circle.height / 2)),
+    );
+  });
+
+  expect(offCentre).toBeLessThanOrEqual(1);
+});

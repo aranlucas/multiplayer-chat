@@ -71,6 +71,7 @@ export default defineConfig({
           setupFiles: ["./test/server/apply-auth-migrations.ts"],
           include: [
             "test/server/agent-room-workerd.test.ts",
+            "test/server/cloudflare-preview-workerd.test.ts",
             "test/server/shared-auth-workerd.test.ts",
           ],
         },
