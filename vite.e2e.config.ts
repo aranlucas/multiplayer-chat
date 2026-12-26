@@ -7,5 +7,6 @@ export default defineConfig({
     __dirname: JSON.stringify("/"),
     __filename: JSON.stringify("/index.js"),
   },
-  plugins: [react(), cloudflare()],
+  // Servers that start together can pick the same inspector port.
+  plugins: [react(), cloudflare({ inspectorPort: false })],
 });
