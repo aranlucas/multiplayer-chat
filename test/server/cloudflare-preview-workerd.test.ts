@@ -11,10 +11,11 @@ function lookupThrough(cloudflarePath: string) {
   vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
     const url = new URL(input instanceof Request ? input.url : input);
 
+    const deployments =
+      "https://api.cloudflare.com/client/v4/accounts/synthetic-account/workers/workers/synthetic-worker/previews/relay%2Fbranch/deployments?per_page=100";
+
     return workersFetch(
-      url.hostname === "api.cloudflare.com"
-        ? `${origin}${cloudflarePath}`
-        : `${origin}${url.pathname}`,
+      url.href === deployments ? `${origin}${cloudflarePath}` : `${origin}${url.pathname}`,
       init,
     );
   });

@@ -31,7 +31,7 @@ export default async function setup({ provide }: TestProject) {
       return;
     }
 
-    if (request.url === "/deployments") {
+    if (request.method === "GET" && request.url === "/deployments") {
       response.setHeader("Content-Type", "application/json");
       response.end(
         JSON.stringify({
