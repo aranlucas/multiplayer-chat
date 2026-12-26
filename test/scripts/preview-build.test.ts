@@ -56,7 +56,12 @@ it("build:preview produces v1 output marked as a native Preview and readable by 
 
   // Use the real package command and installed plugin, without sharing build output
   // with other tests or relying on a mock of Cloudflare's preview detection.
-  await run("pnpm", ["run", "build:preview"], { cwd: directory, timeout: 25_000 });
+  await run("pnpm", ["run", "build:preview"], {
+    cwd: directory,
+    // An install for the reduced manifest would prune the checkout through the symlink.
+    env: { ...process.env, PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN: "false" },
+    timeout: 25_000,
+  });
 
   const output = z
     .object({
