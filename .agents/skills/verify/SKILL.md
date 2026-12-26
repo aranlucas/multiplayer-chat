@@ -30,7 +30,8 @@ start_server() {
 }
 launch() {
   [ -n "$RUN" ] && [ -n "$EVIDENCE" ] && grep -qs '"name": "relay-multiplayer-agent"' "$REPO/package.json" || { echo "STOP: not in the repository root, or no temporary folder"; return 1; }
-  : > "$RUN/ports" && : > "$RUN/.verify-run" && mkdir -p "$EVIDENCE" "$RUN/home" "$COPY" || return 1
+  mkdir -p "$EVIDENCE" || return 1
+  printf '%s\n' "$RUN" "$(cd "$EVIDENCE" && pwd -P)" > "$RUN/.verify-run" && : > "$RUN/ports" && mkdir "$RUN/home" "$COPY" || return 1
   SUMS=$(sum_sources "$REPO") && [ -n "$SUMS" ] && list_sources | tar -C "$REPO" -cf "$RUN/copy.tar" -T - && tar -xf "$RUN/copy.tar" -C "$COPY" || return 1
   (cd "$COPY" && clean_env pnpm install --frozen-lockfile && run_vite build && clean_env npm install --silent --prefix "$RUN/cli" @playwright/cli@0.1.27) > "$EVIDENCE/build.log" 2>&1 || return 1
   PROXY_PORT=$(unused_port) && [ -n "$PROXY_PORT" ] || return 1
@@ -81,20 +82,32 @@ In a new shell, paste the `RUN=… REPO=… EVIDENCE=…` line that Launch print
 
 ```sh
 list_ours() {
-  { cd /; ps -axww -o pid=,ppid=,command=; echo "== folders"; lsof -a -u "$(id -u)" -d cwd -Fpn 2> /dev/null; } | (cd / && RUN=${RUN:?} ME=$$ awk '
+  local processes folders
+  processes=$(cd / && ps -axww -o pid=,ppid=,command=) && folders=$(cd / && lsof -a -u "$(id -u)" -d cwd -Fpn 2> /dev/null) || { echo "STOP: process listing failed" >&2; return 1; }
+  printf '%s\n' "$processes" "== folders" "$folders" | (cd / && RUN=${RUN:?} ME=$$ awk '
     /^== folders$/ { folders = 1; next }
     !folders { pid = $1; parent[pid] = $2; sub(/^ *[0-9]+ +[0-9]+ /, ""); command[pid] = $0; if (index($0, ENVIRON["RUN"] "/")) hit[pid] = 1; next }
     /^p/ { pid = substr($0, 2); folder[pid] = 1 }
     /^n/ && index(substr($0, 2) "/", ENVIRON["RUN"] "/") == 1 { hit[pid] = 1 }
     END { me = ENVIRON["ME"]; if ((me in command) + (me in folder) < 2) exit 1; for (pid in hit) mine[pid] = command[pid] != command[me] || parent[pid] == 1 || ((me in hit) == 0 && command[parent[pid]] == command[me]); for (p = me; p > 1; p = parent[p]) mine[p] = 0; for (pid in mine) if (mine[pid]) print pid }')
 }
+own_run() {
+  [ -n "$RUN" ] && [ "$RUN" != / ] && [ "$RUN" = "$(cd "$RUN" && pwd -P)" ] && [ -n "$EVIDENCE" ] && [ -d "$EVIDENCE" ] && [ -f "$RUN/.verify-run" ] && [ ! -L "$RUN/.verify-run" ] &&
+    printf '%s\n' "$RUN" "$(cd "$EVIDENCE" && pwd -P)" | cmp -s - "$RUN/.verify-run" || { echo "STOP: wrong run or evidence folder"; return 1; }
+}
 clean_up() {
-  [ -n "$RUN" ] && [ -f "$RUN/.verify-run" ] || { echo "STOP: RUN is not the folder of a run"; return 1; }
-  list_ours > /dev/null || { echo "STOP: ps or lsof does not work here; nothing was stopped or removed"; return 1; }
-  list_ours | xargs kill 2> /dev/null; for i in $(seq 20); do [ -z "$(list_ours)" ] && break; sleep 0.5; done
-  list_ours | xargs kill -9 2> /dev/null; sleep 0.5; local left; left=$(list_ours) && [ -z "$left" ] && echo "all processes stopped" || { echo "STILL RUNNING:" $left; return 1; }
-  local ports; ports=$(sort -un "$RUN/ports" | paste -sd, -)
-  if [ -n "$ports" ] && lsof -nP -iTCP:"$ports" -sTCP:LISTEN; then echo "Port still in use"; return 1; fi
+  local left i ports listeners
+  own_run && left=$(list_ours) || return 1
+  if [ -n "$left" ]; then
+    printf '%s\n' "$left" | xargs kill 2> /dev/null
+    for i in $(seq 20); do left=$(list_ours) || return 1; [ -z "$left" ] && break; sleep 0.5; done
+    if [ -n "$left" ]; then printf '%s\n' "$left" | xargs kill -9 2> /dev/null; sleep 0.5; fi
+  fi
+  left=$(list_ours) && [ -z "$left" ] || { echo "STOP: cannot confirm shutdown" "$left"; return 1; }
+  ports=$(sort -un "$RUN/ports") || return 1
+  listeners=$(lsof -nP -p "$$" -iTCP -sTCP:LISTEN -Fn 2> /dev/null) || return 1
+  if [ -n "$ports" ] && printf '%s\n' "$listeners" | awk -F: '/^n.*:[0-9]+$/ {print $NF}' | grep -Fx "$ports"; then echo "Port still in use"; return 1; fi
+  own_run && echo "all processes stopped" || return 1
   rm -rf "${RUN:?}" && CHECKED= && echo "run folder removed" || { echo "STILL THERE: $RUN"; return 1; }
   [ -d "$EVIDENCE" ] && ls "$EVIDENCE" || return 1; echo "evidence: $EVIDENCE"; git -C "${REPO:?}" --no-pager status --short
 }
