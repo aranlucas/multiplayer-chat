@@ -33,7 +33,7 @@ Alice types and reloads. Her text is still there, and Bob never sees it.
 write_in alice 'Ask or steer the agent' 'Unsent private draft'; act alice reload
 becomes "after the reload" "Unsent private draft" draft_of alice
 becomes "the room after the reload" "Check the reconnect path / Use <b>bold</b> text / Then write a test" texts alice '.event-prompt p'
-equal "Bob's box" "$(draft_of bob)" ""; equal "Bob's page has it" "$(read_page bob '() => document.body.innerText.includes("Unsent private draft")')" false
+becomes "Bob's box" "" draft_of bob && equal "Bob's page has it" "$(read_page bob '() => document.body.innerText.includes("Unsent private draft")')" false
 act alice screenshot --filename=prompts-desktop.png
 stayed_quiet alice; stayed_quiet bob
 ```

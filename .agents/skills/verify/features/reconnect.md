@@ -22,7 +22,7 @@ Fill a room, mark Alice's page to notice a reload, and stop the server.
 start_room alice Alice; join_room bob Bob; send_prompt bob 'Before the restart'
 becomes "Alice reads" "Before the restart" texts alice '.event-prompt p'
 write_in alice 'Ask or steer the agent' 'Half a sentence'; act alice eval '() => { window.samePage = true; }'
-stop_server() { local wrapper i; passed && wrapper=$(run_portless list --json | jq -er --arg h "$NAME.localhost" '.routes[] | select(.hostname == $h).pid') && ps -ww -o command= -p "$wrapper" | grep -qF "$RUN/" && kill "$wrapper" && for i in $(seq 40); do checked_http -sf -m 5 -o /dev/null "$URL/api/health" || { echo "server stopped"; return 0; }; sleep 0.25; done; echo "FAILED: the server still answers"; return 1; }
+stop_server() { local wrapper i stamp; passed && wrapper=$(run_portless list --json | jq -er --arg h "$NAME.localhost" '.routes[] | select(.hostname == $h).pid') && stamp=$(awk -v p="$wrapper" '$1==p {sub(/^[0-9]+ /,""); print; exit}' "$RUN/owned") && [ -n "$stamp" ] && [ "$(LC_ALL=C command ps -p "$wrapper" -o lstart= | sed 's/ *$//')" = "$stamp" ] && kill "$wrapper" && for i in $(seq 40); do checked_http -sf -m 5 -o /dev/null "$URL/api/health" || { echo "server stopped"; return 0; }; sleep 0.25; done; echo "FAILED: the server still answers"; return 1; }
 stop_server && becomes "Alice's status" "Reconnecting" texts alice '.agent-state'
 ```
 

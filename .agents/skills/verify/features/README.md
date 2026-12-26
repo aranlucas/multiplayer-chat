@@ -21,7 +21,7 @@ equal() { passed || return 1; [ "$2" = "$3" ] && echo "ok $1: $2" || { echo "FAI
 raw_browser() { local who=$1; shift; (cd "${EVIDENCE:?}" && clean_env "$RUN/cli/node_modules/.bin/playwright-cli" -s="${RUN##*/}-$who" "$@"); }
 pw() { passed && raw_browser "$@"; }
 act() { local who=$1 out; shift; out=$(pw "$who" --raw "$@" 2>&1) || { echo "FAILED: $who $*"; echo "$out" | head -8; return 1; }; }
-read_page() { pw "$1" --raw eval "$2" | jq -r .; }
+read_page() { local result; result=$(pw "$1" --raw eval "$2") && printf '%s\n' "$result" | jq -er 'if . == false then "false" else . end'; }
 press_button() { act "$1" click "getByRole('button', { name: '$2' }).first()"; }
 write_in() { act "$1" fill "getByLabel('$2')" "$3"; }
 send_prompt() { write_in "$1" 'Ask or steer the agent' "$2" && act "$1" press Enter; }
@@ -31,8 +31,12 @@ join_room() { [ -n "$ROOM" ] || { echo "STOP: no room"; return 1; }; arrive "$1"
 texts() { read_page "$1" "() => [...document.querySelectorAll('$2')].map(e => e.innerText.replace(/\s+/g, ' ').trim()).join(' / ')"; }
 people() { read_page "$1" '() => [...document.querySelectorAll(".participant-row")].map(e => e.querySelector(".participant-name").innerText.trim() + (e.querySelector(".online") ? "" : " (away)")).sort().join(", ")'; }
 draft_of() { read_page "$1" '() => document.querySelector("textarea[aria-describedby=composer-char-count]").value'; }
-becomes() { local label=$1 want=$2 got end=$((SECONDS + 10)); shift 2; passed || return 1; while :; do got=$("$@"); [ "$got" = "$want" ] || [ $SECONDS -ge $end ] && break; sleep 0.25; done; equal "$label" "$got" "$want"; }
-stayed_quiet() { local seen; seen=$(pw "$1" --raw requests --static | grep -oE '(https?|wss?)://[^ ]+'); [ -n "$seen" ] && equal "$1 asked other hosts for" "$(echo "$seen" | grep -vF "$URL/")" "" && equal "$1 page errors" "$(pw "$1" --raw console error | grep '^\[ERROR\]')" ""; }
+becomes() { local label=$1 want=$2 got end=$((SECONDS + 10)); shift 2; passed || return 1; while :; do got=$("$@") || { echo "FAILED: $label"; return 1; }; [ "$got" = "$want" ] || [ $SECONDS -ge $end ] && break; sleep 0.25; done; equal "$label" "$got" "$want"; }
+stayed_quiet() {
+  local requests errors seen
+  requests=$(pw "$1" --raw requests --static) && errors=$(pw "$1" --raw console error) && seen=$(printf '%s\n' "$requests" | grep -oE '(https?|wss?)://[^ ]+') || { echo "FAILED: $1 browser logs"; return 1; }
+  equal "$1 asked other hosts for" "$(printf '%s\n' "$seen" | grep -vF "$URL/")" "" && equal "$1 page errors" "$(printf '%s\n' "$errors" | grep '^\[ERROR\]')" ""
+}
 ```
 
 The first word after most helpers is who acts: `alice` and `bob` each have their own browser with empty storage. `start_room` and `join_room` begin afresh, so the features run in any order. `becomes LABEL EXPECTED COMMAND…` waits up to ten seconds for a value: `texts WHO CSS`, `people WHO` or `draft_of WHO`. Any `FAILED:` line is a finding.
