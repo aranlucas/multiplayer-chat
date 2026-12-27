@@ -1,29 +1,16 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { sealGitHubCredential } from "@/server/github-auth";
 import type { RoomContext } from "@/server/agent-room-core";
+import type { RoomEnv } from "@/server/opencode";
 import { roomContext, TestRoom, simulationEnv } from "@test/server/fixtures/room";
-import { deferred } from "@test/server/fixtures/deferred";
 import type { PullRequestResult } from "@/server/github-pull-request";
 import { DEFAULT_REPOSITORY, parseServerMessage } from "@/shared/protocol";
 import { BASE_COMMIT, fakeGitHub } from "@test/server/fixtures/github-api";
 
-const databases: ReturnType<typeof roomContext>["database"][] = [];
-
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
-
-  for (const database of databases.splice(0)) {
-    database.close();
-  }
 });
-
-function fixture() {
-  const value = roomContext();
-  databases.push(value.database);
-
-  return value;
-}
 
 function publication(commitSHA: string): PullRequestResult {
   return {
@@ -59,7 +46,7 @@ describe("deployment readiness", () => {
   ] as const)(
     "recovers a saved preview only for its published SHA (%s)",
     async (commitSHA, expectedStatus) => {
-      const { context, database } = fixture();
+      const { context, database } = roomContext();
       const room = new TestRoom(context);
       room.seed("room-1");
       room.revision({
@@ -83,7 +70,7 @@ describe("deployment readiness", () => {
   it.each(["ready", "failed"] as const)(
     "does not rearm a GitHub poll after a %s callback",
     async (status) => {
-      const { context, database } = fixture();
+      const { context, database } = roomContext();
       const env = { ...simulationEnv, GITHUB_SESSION_SECRET: "local-test-key" };
       const room = new TestRoom(context, env);
       room.seed("room-1");
@@ -99,8 +86,8 @@ describe("deployment readiness", () => {
         credential,
       );
       const setAlarm = vi.spyOn(context.storage, "setAlarm");
-      const pending = deferred<Response>();
-      const started = deferred<boolean>();
+      const pending = Promise.withResolvers<Response>();
+      const started = Promise.withResolvers<boolean>();
       vi.stubGlobal("fetch", () => {
         started.resolve(true);
 
@@ -126,7 +113,7 @@ describe("deployment readiness", () => {
   it.each(["waiting", "building", "failed"] as const)(
     "does not let a stale %s observation overwrite a ready callback",
     async (status) => {
-      const { context } = fixture();
+      const { context } = roomContext();
       const room = new TestRoom(context);
       room.seed("room-1");
 
@@ -151,7 +138,7 @@ describe("Cloudflare CLI Preview handoff", () => {
   const apiURL = `https://api.cloudflare.com/client/v4/accounts/test-account/workers/workers/test-worker/previews/${encodeURIComponent(branch)}/deployments?per_page=100`;
 
   function previewRoom() {
-    const { context, database } = fixture();
+    const { context, database } = roomContext();
 
     const setAlarm = vi.spyOn(context.storage, "setAlarm");
 
@@ -297,7 +284,7 @@ describe("Cloudflare CLI Preview handoff", () => {
   it("ignores a completed lookup for a revision superseded during discovery", async () => {
     const { room, database, setAlarm } = previewRoom();
 
-    const pending = deferred<Response>();
+    const pending = Promise.withResolvers<Response>();
 
     const fetcher = vi.fn((url: string) =>
       url === apiURL
@@ -327,18 +314,18 @@ describe("Cloudflare CLI Preview handoff", () => {
 });
 
 describe("concurrent publication", () => {
+  const input = {
+    accessToken: "synthetic",
+    sub: "maintainer",
+    login: "maintainer",
+    workspaceRevision: 0,
+  };
+
   it("shares one GitHub publication between concurrent requests and permits the next revision", async () => {
-    const { context } = fixture();
-    let completion = deferred<PullRequestResult>();
+    const { context } = roomContext();
+    let completion = Promise.withResolvers<PullRequestResult>();
     const publish = vi.fn(() => completion.promise);
     const room = new PublishingRoom(context, publish);
-
-    const input = {
-      accessToken: "synthetic",
-      sub: "maintainer",
-      login: "maintainer",
-      workspaceRevision: 0,
-    };
 
     const first = room.createPullRequest(input);
     const second = room.createPullRequest(input);
@@ -346,14 +333,14 @@ describe("concurrent publication", () => {
     completion.resolve(publication("one"));
     expect(await first).toEqual(publication("one"));
     expect(await second).toEqual(publication("one"));
-    completion = deferred<PullRequestResult>();
+    completion = Promise.withResolvers<PullRequestResult>();
     const next = room.createPullRequest(input);
     expect(publish).toHaveBeenCalledTimes(2);
     completion.resolve(publication("two"));
     expect(await next).toEqual(publication("two"));
   });
   it("releases a failed publication so a later attempt can retry", async () => {
-    const { context } = fixture();
+    const { context } = roomContext();
 
     const publish = vi
       .fn()
@@ -362,21 +349,135 @@ describe("concurrent publication", () => {
 
     const room = new PublishingRoom(context, publish);
 
-    const input = {
-      accessToken: "synthetic",
-      sub: "maintainer",
-      login: "maintainer",
-      workspaceRevision: 0,
-    };
-
     await expect(room.createPullRequest(input)).rejects.toThrow("GitHub unavailable");
     await expect(room.createPullRequest(input)).resolves.toEqual(publication("retry"));
   });
 });
 
+function githubRoom() {
+  const value = roomContext();
+  const env = { ...simulationEnv, GITHUB_SESSION_SECRET: "local-test-key" };
+  const room = new TestRoom(value.context, env);
+  room.seed("room-1");
+  room.revision({ workspaceRevision: 1, commitSHA: "abc", status: "waiting" });
+
+  return { ...value, room, env };
+}
+
+async function withCredential(env: RoomEnv, database: ReturnType<typeof roomContext>["database"]) {
+  const credential = await sealGitHubCredential({ accessToken: "synthetic", login: "maya" }, env);
+
+  database.sql.exec(
+    "UPDATE relay_room SET pull_request_head_sha = 'abc', github_credential = ?",
+    credential,
+  );
+}
+
+describe("preview alarm resilience", () => {
+  it("rearms the poll when the GitHub deployment lookup fails", async () => {
+    const { context, database, room, env } = githubRoom();
+    await withCredential(env, database);
+    const setAlarm = vi.spyOn(context.storage, "setAlarm");
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("GitHub offline")));
+
+    await room.alarm();
+
+    expect(setAlarm).toHaveBeenCalledOnce();
+    expect(room.info().latestRevision).toMatchObject({ status: "waiting", commitSHA: "abc" });
+  });
+
+  it("rearms the poll when the deployment's readiness check fails", async () => {
+    const { context, database, room, env } = githubRoom();
+    await withCredential(env, database);
+    const setAlarm = vi.spyOn(context.storage, "setAlarm");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL) => {
+        const url = String(input instanceof Request ? input.url : input);
+
+        if (url.includes("/deployments?sha=")) {
+          return Promise.resolve(Response.json([{ id: 7, environment: "preview" }]));
+        }
+
+        if (url.includes("/deployments/7/statuses")) {
+          return Promise.resolve(
+            Response.json([{ state: "success", environment_url: "https://pink.example.test" }]),
+          );
+        }
+
+        return Promise.resolve(new Response("unavailable", { status: 503 }));
+      }),
+    );
+
+    await room.alarm();
+
+    expect(setAlarm).toHaveBeenCalledOnce();
+    expect(room.info().latestRevision).toMatchObject({ status: "waiting", commitSHA: "abc" });
+  });
+});
+
+describe("local preview registration", () => {
+  it("rejects a duplicate commit without marking unpublished edits as published", async () => {
+    const { context } = roomContext();
+    const room = new TestRoom(context);
+    room.seed("room-1");
+    const input = { commitSHA: "same-commit", previewURL: "https://preview.example" };
+
+    await room.createLocalPreview(input);
+    await expect(room.createLocalPreview(input)).rejects.toThrow("already registered");
+    await expect(room.createLocalPreview({ previewURL: "http://preview.example" })).rejects.toThrow(
+      "HTTPS",
+    );
+
+    expect(room.info()).toMatchObject({
+      workspaceRevision: 1,
+      publishedWorkspaceRevision: 1,
+    });
+  });
+});
+
+describe("brief review comments", () => {
+  it("keeps the newest 100 comments once a room exceeds the review list limit", async () => {
+    const { context, database } = roomContext();
+    const room = new TestRoom(context);
+    room.seed("room-1");
+
+    const actor = JSON.stringify({
+      id: "maya",
+      name: "maya",
+      role: "maintainer",
+      color: "blue",
+    });
+
+    for (let index = 0; index < 101; index += 1) {
+      database.sql.exec(
+        "INSERT INTO relay_brief_review_comments (id, review_round, text, actor_json, created_at) VALUES (?, 1, ?, ?, ?)",
+        `comment-${index}`,
+        `note ${index}`,
+        actor,
+        index,
+      );
+    }
+
+    const response = await room.fetch(new Request("https://room.test"));
+    const snapshot = parseServerMessage(await response.text());
+
+    expect(snapshot.type).toBe("snapshot");
+
+    if (snapshot.type !== "snapshot") {
+      return;
+    }
+
+    const comments = snapshot.brief.reviewComments;
+    expect(comments).toHaveLength(100);
+    expect(comments[0]?.text).toBe("note 1");
+    expect(comments.at(-1)?.text).toBe("note 100");
+  });
+});
+
 describe("pull request lifecycle", () => {
   it("updates the public PR state on reconnect and clears stale status when GitHub fails", async () => {
-    const { context, database, pending } = fixture();
+    const { context, database, pending } = roomContext();
     const room = new TestRoom(context);
     room.seed("room-1");
     database.sql.exec(
@@ -407,13 +508,13 @@ describe("pull request lifecycle", () => {
   });
 
   it("ignores a late status from a replaced pull request", async () => {
-    const { context, database, pending } = fixture();
+    const { context, database, pending } = roomContext();
     const room = new TestRoom(context);
     room.seed("room-1");
     database.sql.exec(
       "UPDATE relay_room SET repository='owner/repo', pull_request_number=42, pull_request_url='https://github.com/owner/repo/pull/42', pull_request_head_sha='head'",
     );
-    const old = deferred<Response>();
+    const old = Promise.withResolvers<Response>();
     vi.stubGlobal(
       "fetch",
       vi
@@ -433,7 +534,7 @@ describe("pull request lifecycle", () => {
   });
 
   it("leaves GitHub untouched if Relay cannot save the publishing credential", async () => {
-    const { context, database } = fixture();
+    const { context, database } = roomContext();
     const room = new TestRoom(context, { ...simulationEnv, RELAY_MAINTAINER_SUBS: "maintainer" });
     room.seed("room-1", "maintainer");
     room.changeWorkspace([{ path: "src/index.ts", content: "pink" }]);
@@ -460,7 +561,7 @@ describe("pull request lifecycle", () => {
   });
 
   it("moves the room to a new pull request after its saved one was merged", async () => {
-    const { context, database } = fixture();
+    const { context, database } = roomContext();
 
     const room = new TestRoom(context, {
       ...simulationEnv,

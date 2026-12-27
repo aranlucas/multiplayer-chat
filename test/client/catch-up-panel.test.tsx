@@ -6,6 +6,7 @@ import { App, type AppDependencies } from "@/client/app";
 import { readSeen, seenStorageKey, writeSeen } from "@/client/catch-up-session";
 import type { RoomState } from "@/client/use-room";
 import type { PermissionRequest, TimelineEvent } from "@/shared/protocol";
+import { emptyBrief, idleRoom } from "@test/client/fixtures/room";
 
 const ok = () => true;
 
@@ -48,19 +49,7 @@ const edit = (seq: number): TimelineEvent => ({
 
 function roomState(events: TimelineEvent[], extra: Partial<RoomState> = {}): RoomState {
   return {
-    room: {
-      id: "room-1",
-      title: "Relay",
-      titleAuto: true,
-      repository: "owner/repo",
-      branch: "main",
-      workspaceStatus: "ready",
-      agentStatus: "idle",
-      model: "model",
-      workspaceRevision: 0,
-      publishedWorkspaceRevision: 0,
-      autoPublishConfigured: false,
-    },
+    room: idleRoom(),
     viewer: {
       participant: { id: "bob", name: "Bob", role: "contributor", color: "green" },
       canPrompt: true,
@@ -72,14 +61,7 @@ function roomState(events: TimelineEvent[], extra: Partial<RoomState> = {}): Roo
     olderEvents: false,
     permissions: [],
     queue: [],
-    brief: {
-      objective: "",
-      constraints: [],
-      validation: [],
-      revision: 0,
-      review: { status: "draft", round: 0 },
-      reviewComments: [],
-    },
+    brief: emptyBrief(),
     decisions: [],
     connection: "connected",
     synced: true,
@@ -114,7 +96,7 @@ function app(state: RoomState, usePreviewHandoff = noHandoff) {
     useRoom: () => ({ state, actions }),
     usePreviewHandoff,
     useGitHub: () => ({
-      state: { configured: false, authenticated: false, loading: false, creating: false },
+      state: { configured: false, authenticated: false, creating: false },
       connect: () => {},
       createPullRequest: async () => {},
     }),

@@ -12,7 +12,7 @@ describe("installed OpenCode Workerd SDK", () => {
     const sessions = await Promise.all([run("/bootstrap"), run("/bootstrap")]);
 
     for (const session of sessions) {
-      expect(session).toEqual({ pluginLoaded: true, promptBlocked: true });
+      expect(session).toEqual({ promptBlocked: true });
     }
   }, 20_000);
 

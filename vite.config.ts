@@ -4,7 +4,7 @@ import { cloudflare } from "@cloudflare/vite-plugin";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   // OpenCode's npm audit fetcher includes a CommonJS path helper in its
   // Workerd bundle. It is not used by Relay, but Cloudflare evaluates it at
   // startup, where ESM Workers intentionally do not expose these Node globals.
@@ -18,7 +18,8 @@ export default defineConfig({
   server: { host: "127.0.0.1" },
   plugins: [
     react(),
-    cloudflare(),
+    // Concurrent end-to-end servers must not share an inspector port.
+    cloudflare(mode === "e2e" ? { inspectorPort: false } : {}),
     {
       name: "relay:local-guest-access",
       apply: "serve",
@@ -44,4 +45,4 @@ export default defineConfig({
       format: { comments: false },
     },
   },
-});
+}));

@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 import { z } from "zod";
-import { deferred } from "../server/fixtures/deferred";
 import { StrictMode } from "react";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -38,13 +37,8 @@ afterEach(() => {
 
 describe("preview handoff", () => {
   it("survives room updates and preserves the draft with one request in Strict Mode", async () => {
-    let resolveResponse!: (value: Response) => void;
-
-    const response = new Promise<Response>((resolve) => {
-      resolveResponse = resolve;
-    });
-
-    const fetcher = vi.fn<typeof fetch>().mockReturnValue(response);
+    const response = Promise.withResolvers<Response>();
+    const fetcher = vi.fn<typeof fetch>().mockReturnValue(response.promise);
     vi.stubGlobal("fetch", fetcher);
 
     writeSeen(seenStorageKey(options.controlOrigin, options.roomID, options.identity.id), {
@@ -75,9 +69,9 @@ describe("preview handoff", () => {
     });
     await act(async () => {
       await Promise.resolve();
-      resolveResponse(Response.json({ url: "https://preview.example/#handoff=token" }));
+      response.resolve(Response.json({ url: "https://preview.example/#handoff=token" }));
     });
-    expect(sessionStorage.getItem("relay:room-1:draft")).toBe(options.draft);
+    expect(sessionStorage.getItem("relay:room-1:mobile-tab")).toBe("brief");
     expect(fetcher).toHaveBeenCalledOnce();
   });
 
@@ -89,7 +83,7 @@ describe("preview handoff", () => {
   });
 
   it("unlocks the composer and ignores a late response when a preview stops being ready", async () => {
-    const pending = deferred<Response>();
+    const pending = Promise.withResolvers<Response>();
     const fetcher = vi.fn<typeof fetch>().mockReturnValue(pending.promise);
     vi.stubGlobal("fetch", fetcher);
     const { result, rerender } = renderHook(usePreviewHandoff, { initialProps: options });
@@ -101,7 +95,7 @@ describe("preview handoff", () => {
       pending.resolve(Response.json({ url: "https://preview.example/#obsolete" }));
       await pending.promise;
     });
-    expect(sessionStorage.getItem("relay:room-1:draft")).toBeNull();
+    expect(sessionStorage.getItem("relay:room-1:mobile-tab")).toBeNull();
     expect(result.current.error).toBeUndefined();
   });
 

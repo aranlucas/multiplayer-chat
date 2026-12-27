@@ -1,3 +1,4 @@
+import { onTestFinished } from "vitest";
 import {
   AgentRoomCore,
   type RoomContext,
@@ -17,6 +18,7 @@ export const simulationEnv: RoomEnv = {
 
 export function roomContext(name: string | undefined = "room-1", sockets: RoomSocket[] = []) {
   const database = sqliteStorage();
+  onTestFinished(database.close);
   const pending: Promise<void>[] = [];
 
   const context: RoomContext = {

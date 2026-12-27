@@ -14,7 +14,7 @@ export interface AIGatewayEnv {
   OPENCODE_MODEL: string;
 }
 
-type ProviderConfiguration = NonNullable<OpenCodeWorkerd.Configuration["providers"]>[string];
+export type ProviderConfiguration = NonNullable<OpenCodeWorkerd.Configuration["providers"]>[string];
 
 export function aiGatewayConfigurationError(env: AIGatewayEnv): string | undefined {
   const gatewayID = env.CLOUDFLARE_AI_GATEWAY_ID?.trim();

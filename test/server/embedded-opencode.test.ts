@@ -66,7 +66,6 @@ describe("EmbeddedOpenCodeRunner.turn", () => {
 
     const result = await runner.turn(
       {
-        roomID: "r",
         sessionID: "session-1",
         after: "7",
         prompt: "hello",
@@ -102,10 +101,7 @@ describe("EmbeddedOpenCodeRunner.turn", () => {
     const events = vi.fn();
 
     await expect(
-      runner.turn(
-        { roomID: "r", prompt: "edit", delivery: "steer", model: "openrouter/model" },
-        events,
-      ),
+      runner.turn({ prompt: "edit", delivery: "steer", model: "openrouter/model" }, events),
     ).rejects.toBe(failure);
     expect(events).toHaveBeenCalledWith({ type: "changes", changes });
   });
@@ -123,16 +119,12 @@ describe("EmbeddedOpenCodeRunner.turn", () => {
       };
 
       const opencode = hostFixture({
-        events: { subscribe: async function* () {} },
         sessions: {
-          create: vi.fn().mockResolvedValue({ id: "session-1" }),
-          prompt: vi.fn<OpenCodeHost["sessions"]["prompt"]>().mockResolvedValue(undefined),
           wait: vi.fn<OpenCodeHost["sessions"]["wait"]>().mockImplementation(() => {
             controller.abort();
 
             return Promise.reject(new Error("Transport"));
           }),
-          interrupt: vi.fn().mockResolvedValue(undefined),
         },
       });
 
@@ -145,7 +137,6 @@ describe("EmbeddedOpenCodeRunner.turn", () => {
         await expect(
           runner.turn(
             {
-              roomID: "room-1",
               prompt: "Build the feature",
               delivery: "steer",
               model: "openrouter/model",
@@ -179,12 +170,7 @@ describe("EmbeddedOpenCodeRunner.turn", () => {
     };
 
     const opencode = hostFixture({
-      events: { subscribe: async function* () {} },
-      sessions: {
-        create: vi.fn().mockResolvedValue({ id: "session-1" }),
-        prompt: vi.fn().mockRejectedValue(failure),
-        wait: vi.fn(),
-      },
+      sessions: { prompt: vi.fn().mockRejectedValue(failure) },
     });
 
     const onEvent = vi.fn();
@@ -196,7 +182,6 @@ describe("EmbeddedOpenCodeRunner.turn", () => {
     await expect(
       runner.turn(
         {
-          roomID: "room-1",
           prompt: "Implement the approved feature",
           delivery: "steer",
           model: "openrouter/model",
@@ -226,7 +211,6 @@ describe("EmbeddedOpenCodeRunner.turn", () => {
 
     await expect(
       runner.turn({
-        roomID: "room-1",
         prompt: "Implement the approved feature",
         delivery: "steer",
         model: "openrouter/model",
@@ -257,7 +241,6 @@ describe("EmbeddedOpenCodeRunner.turn", () => {
         },
       },
       sessions: {
-        create: vi.fn().mockResolvedValue({ id: "session-1" }),
         prompt: vi.fn<OpenCodeHost["sessions"]["prompt"]>().mockImplementation(
           (_input, options) =>
             new Promise((_resolve, reject) => {
@@ -274,8 +257,6 @@ describe("EmbeddedOpenCodeRunner.turn", () => {
               );
             }),
         ),
-        wait: vi.fn().mockResolvedValue(undefined),
-        interrupt: vi.fn().mockResolvedValue(undefined),
       },
     });
 
@@ -285,7 +266,6 @@ describe("EmbeddedOpenCodeRunner.turn", () => {
 
     await expect(
       runner.turn({
-        roomID: "room-1",
         prompt: "Implement the approved feature",
         delivery: "steer",
         model: "openrouter/model",

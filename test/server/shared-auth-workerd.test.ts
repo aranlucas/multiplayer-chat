@@ -1,7 +1,7 @@
 import { exports, env } from "cloudflare:workers";
 import { expect, it, vi } from "vitest";
 import { sessionCookie } from "./fixtures/sign-in";
-import { createMockSharedAuth, MOCK_ISSUER, validWebRedirect } from "./fixtures/mock-shared-auth";
+import { createMockSharedAuth, MOCK_ISSUER } from "./fixtures/mock-shared-auth";
 import { beginSignIn } from "@/server/shared-auth";
 
 it.each([
@@ -107,17 +107,4 @@ it("binds sign-in to the registered browser origin even after a provider-host lo
   } finally {
     spy.mockRestore();
   }
-});
-
-it("registers HTTPS web redirects away from loopback", () => {
-  expect(
-    validWebRedirect(
-      "https://relay-multiplayer-agent.aranlucas.workers.dev/api/auth/callback/sidequest",
-    ),
-  ).toBe(true);
-  expect(validWebRedirect("https://relay.example/api/auth/callback/sidequest")).toBe(true);
-  expect(
-    validWebRedirect("https://relay-multiplayer-agent.localhost/api/auth/callback/sidequest"),
-  ).toBe(false);
-  expect(validWebRedirect("http://localhost:5173/api/auth/callback/sidequest")).toBe(false);
 });

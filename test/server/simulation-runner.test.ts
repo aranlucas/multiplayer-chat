@@ -1,6 +1,5 @@
 import type { JsonRecord } from "@/shared/json-value";
 import { describe, expect, it, vi } from "vitest";
-import type { WorkspaceInfo } from "@/server/workspace";
 import {
   drainSimulatedQueue,
   extractSearchTerm,
@@ -9,7 +8,6 @@ import {
 } from "@/server/simulation-runner";
 
 interface WorkspaceOverrides {
-  info?: Partial<WorkspaceInfo>;
   search?: SimulatedWorkspace["search"];
   diff?: SimulatedWorkspace["diff"];
 }
@@ -32,8 +30,6 @@ function workspaceStub(overrides: WorkspaceOverrides = {}) {
           repository: "aranlucas/multiplayer-chat",
           branch: "main",
           commitSHA: "abcdef1234567890",
-          directory: "/workspace/repository",
-          ...overrides.info,
         }),
       search,
       diff,
@@ -93,10 +89,7 @@ describe("runSimulatedTurn", () => {
       Promise.resolve("No matches found."),
     );
 
-    const { workspace } = workspaceStub({
-      info: { directory: "github://aranlucas/multiplayer-chat@abcdef1234567890" },
-      search,
-    });
+    const { workspace } = workspaceStub({ search });
 
     const payloads: Array<JsonRecord> = [];
 

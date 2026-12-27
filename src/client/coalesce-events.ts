@@ -12,7 +12,7 @@ export interface RoomEvent extends TimelineEvent {
   storedIDs?: string[];
 }
 
-export interface EventMark {
+interface EventMark {
   seq: number;
   at: number;
 }
@@ -54,12 +54,7 @@ function mergeStoredIDs(
 
 const STREAM_TYPES = new Set(["session.reasoning.delta", "session.text.delta"]);
 
-const STREAM_BOUNDARIES = new Set([
-  "session.reasoning.started",
-  "session.reasoning.ended",
-  "session.text.started",
-  "session.text.ended",
-]);
+const STREAM_BOUNDARIES = new Set(["session.reasoning.started", "session.text.started"]);
 
 // Rows this module has already merged. Passing one through unchanged keeps its identity, so a
 // streamed token only re-renders the row it belongs to.
@@ -86,7 +81,7 @@ export function coalesceTimelineEvents(events: RoomEvent[]): RoomEvent[] {
     }
 
     const type = textValue(raw.type ?? "");
-    const data = asRecord(raw.data);
+    const data = jsonRecord(raw.data);
 
     if (type.startsWith("form.")) {
       mergeFormLifecycle(result, forms, event, type, data);
@@ -134,7 +129,7 @@ function mergeFormLifecycle(
   type: string,
   data: JsonRecord,
 ) {
-  const incomingForm = asRecord(data.form);
+  const incomingForm = jsonRecord(data.form);
   const id = textValue(incomingForm.id ?? data.id ?? event.id);
   const existingIndex = forms.get(id);
 
@@ -147,7 +142,7 @@ function mergeFormLifecycle(
 
   const existing = existingIndex === undefined ? undefined : result[existingIndex];
   const existingRaw = existing ? rawEvent(existing) : undefined;
-  const existingData = asRecord(existingRaw?.data);
+  const existingData = jsonRecord(existingRaw?.data);
   const form = Object.keys(incomingForm).length > 0 ? incomingForm : existingData.form;
 
   const merged: RoomEvent = {
@@ -195,7 +190,7 @@ function mergeToolLifecycle(
 
   const existing = existingIndex === undefined ? undefined : result[existingIndex];
   const existingRaw = existing ? rawEvent(existing) : undefined;
-  const existingData = asRecord(existingRaw?.data);
+  const existingData = jsonRecord(existingRaw?.data);
 
   const tool = textValue(
     data.tool ?? data.name ?? existingData.tool ?? existingData.name ?? "tool call",
@@ -304,13 +299,7 @@ function mergeStream(
   }
 
   const existing = result[index];
-  const existingRaw = rawEvent(existing);
-
-  if (!existingRaw) {
-    return;
-  }
-
-  const existingData = asRecord(existingRaw.data);
+  const existingData = jsonRecord(rawEvent(existing)?.data);
   result[index] = streamEvent(
     {
       ...existing,
@@ -354,9 +343,5 @@ function rawEvent(event: TimelineEvent): JsonRecord | undefined {
     return undefined;
   }
 
-  return asRecord(event.payload.event);
-}
-
-function asRecord(value: JsonValue | undefined): JsonRecord {
-  return jsonRecord(value);
+  return jsonRecord(event.payload.event);
 }

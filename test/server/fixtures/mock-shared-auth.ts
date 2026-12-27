@@ -49,16 +49,6 @@ interface SigningKeys {
   jwks: { keys: JWK[] };
 }
 
-export interface AuthorizationRequest {
-  clientID: string | null;
-  redirectURI: string | null;
-  responseType: string | null;
-  scope: string[];
-  codeChallengeMethod: string | null;
-  nonce: string | null;
-  state: string | null;
-}
-
 const signingKeys = new Map<string, Promise<SigningKeys>>();
 
 /** One key set per isolate, so a Better Auth instance's cached JWKS always matches. */
@@ -89,7 +79,6 @@ function keys(algorithm: string): Promise<SigningKeys> {
 export function createMockSharedAuth(issuer = MOCK_ISSUER, algorithm = "RS256") {
   const grants = new Map<string, Grant>();
   const accessTokens = new Map<string, MockUser>();
-  let tokenRequests = 0;
 
   async function idToken(grant: Grant): Promise<string> {
     const { trusted, untrusted } = await keys(algorithm);
@@ -111,8 +100,6 @@ export function createMockSharedAuth(issuer = MOCK_ISSUER, algorithm = "RS256") 
   }
 
   async function token(request: Request): Promise<Response> {
-    tokenRequests += 1;
-
     // The shared auth enforces the method a client registered with: Create client uses Basic.
     if (basicCredentials(request.headers.get("Authorization")) !== MOCK_CLIENT_SECRET) {
       return Response.json({ error: "invalid_client" }, { status: 401 });
@@ -150,10 +137,6 @@ export function createMockSharedAuth(issuer = MOCK_ISSUER, algorithm = "RS256") 
   }
 
   return {
-    get tokenRequests() {
-      return tokenRequests;
-    },
-
     /** True for the provider's own URLs, which `respond` answers. */
     owns(url: string): boolean {
       return url.startsWith(`${MOCK_ISSUER}/`);
@@ -195,21 +178,6 @@ export function createMockSharedAuth(issuer = MOCK_ISSUER, algorithm = "RS256") 
       }
     },
 
-    /** Reads the authorization request Relay redirected the browser to. */
-    inspect(authorizationURL: string): AuthorizationRequest {
-      const url = new URL(authorizationURL);
-
-      return {
-        clientID: url.searchParams.get("client_id"),
-        redirectURI: url.searchParams.get("redirect_uri"),
-        responseType: url.searchParams.get("response_type"),
-        scope: (url.searchParams.get("scope") ?? "").split(" ").filter(Boolean),
-        codeChallengeMethod: url.searchParams.get("code_challenge_method"),
-        nonce: url.searchParams.get("nonce"),
-        state: url.searchParams.get("state"),
-      };
-    },
-
     /** Signs the user in at the provider and returns the callback URL the browser follows. */
     authorize(authorizationURL: string, user: MockUser, overrides: IdTokenOverrides = {}): string {
       const url = new URL(authorizationURL);
@@ -224,7 +192,6 @@ export function createMockSharedAuth(issuer = MOCK_ISSUER, algorithm = "RS256") 
         url.searchParams.get("response_type") !== "code" ||
         url.searchParams.get("code_challenge_method") !== "S256" ||
         redirectURI !== "https://relay.example/api/auth/callback/sidequest" ||
-        !validWebRedirect(redirectURI) ||
         !state ||
         !nonce ||
         !codeChallenge
@@ -243,8 +210,6 @@ export function createMockSharedAuth(issuer = MOCK_ISSUER, algorithm = "RS256") 
     },
   };
 }
-
-export type MockSharedAuth = ReturnType<typeof createMockSharedAuth>;
 
 function basicCredentials(header: string | null): string | undefined {
   const encoded = header?.match(/^Basic (.+)$/)?.[1];
@@ -267,16 +232,4 @@ async function s256(verifier: string): Promise<string> {
     .replaceAll("+", "-")
     .replaceAll("/", "_")
     .replace(/=+$/, "");
-}
-
-export function validWebRedirect(uri: string) {
-  const url = new URL(uri);
-
-  return (
-    url.protocol === "https:" &&
-    !["localhost", "[::1]"].includes(url.hostname) &&
-    !url.hostname.endsWith(".localhost") &&
-    !url.hostname.startsWith("127.") &&
-    !url.hash
-  );
 }

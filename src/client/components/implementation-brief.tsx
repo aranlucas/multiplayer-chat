@@ -27,7 +27,7 @@ interface BriefListProps {
   checks?: boolean;
 }
 
-interface ImplementationBriefProps {
+export interface ImplementationBriefProps {
   brief: Brief;
   decisions: RoomDecision[];
   canEdit: boolean;

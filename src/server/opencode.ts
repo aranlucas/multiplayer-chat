@@ -1,36 +1,31 @@
 import type { AgentRoom } from "./agent-room";
 import type { OpenCodeWorkerd } from "@opencode/sdk/workerd";
 import type { OpenCodeModelOption } from "../shared/protocol";
-import type { SharedAuthEnv } from "./shared-auth";
+import type { RoomAccessEnv } from "./room-access";
 import type { GitHubOAuthEnv } from "./github-auth";
 import type { CloudflarePreviewEnv } from "./cloudflare-preview";
 import {
   aiGatewayConfigurationError,
   openRouterGatewayConfiguration,
   type AIGatewayEnv,
+  type ProviderConfiguration,
 } from "./ai-gateway";
 
-export interface RoomEnv extends SharedAuthEnv, GitHubOAuthEnv, AIGatewayEnv, CloudflarePreviewEnv {
-  OPENCODE_MODE: "simulation" | "live";
+export interface RoomEnv extends RoomAccessEnv, GitHubOAuthEnv, AIGatewayEnv, CloudflarePreviewEnv {
   OPENCODE_PROVIDER: "zerorouter" | "opencode-zen" | "openrouter" | "cloudflare-workers-ai";
   ZEROROUTER_API_KEY?: string;
   OPENCODE_ZEN_API_KEY?: string;
   OPENROUTER_API_KEY?: string;
   CLOUDFLARE_ACCOUNT_ID: string;
   CLOUDFLARE_API_TOKEN?: string;
-  OPENCODE_MODEL: string;
   OPENCODE_MODEL_ALLOWLIST?: string;
   RELAY_DEPLOYMENT_WEBHOOK_SECRET?: string;
-  RELAY_MAINTAINER_SUBS?: string;
-  RELAY_SIMULATION_GUEST_ROLE?: string;
 }
 
 export interface WorkerEnv extends RoomEnv {
   AGENT_ROOMS: DurableObjectNamespace<AgentRoom>;
   ASSETS: Fetcher;
 }
-
-type ProviderConfiguration = NonNullable<OpenCodeWorkerd.Configuration["providers"]>[string];
 
 const MUSE_SPARK_MODEL = "opencode/muse-spark-1.2-contributor-free";
 
@@ -176,34 +171,22 @@ export function openCodeConfiguration(
     };
   }
 
-  if (
-    modelProvider === "opencode" &&
-    (env.OPENCODE_MODEL === MUSE_SPARK_MODEL ||
-      openCodeModelAllowlist(env).includes(MUSE_SPARK_MODEL))
-  ) {
-    const modelID = MUSE_SPARK_MODEL.slice("opencode/".length);
-    providers[modelProvider] = {
-      ...providers[modelProvider],
-      models: {
-        ...providers[modelProvider]?.models,
-        [modelID]: { name: MUSE_SPARK_MODEL_NAME },
-      },
-    };
-  }
-
-  if (
-    modelProvider === "openrouter" &&
-    (env.OPENCODE_MODEL === OPENROUTER_NEMOTRON_MODEL ||
-      openCodeModelAllowlist(env).includes(OPENROUTER_NEMOTRON_MODEL))
-  ) {
-    const modelID = OPENROUTER_NEMOTRON_MODEL.slice("openrouter/".length);
-    providers[modelProvider] = {
-      ...providers[modelProvider],
-      models: {
-        ...providers[modelProvider]?.models,
-        [modelID]: { name: OPENROUTER_NEMOTRON_MODEL_NAME },
-      },
-    };
+  for (const [provider, model, name] of [
+    ["opencode", MUSE_SPARK_MODEL, MUSE_SPARK_MODEL_NAME],
+    ["openrouter", OPENROUTER_NEMOTRON_MODEL, OPENROUTER_NEMOTRON_MODEL_NAME],
+  ] as const) {
+    if (
+      modelProvider === provider &&
+      (env.OPENCODE_MODEL === model || openCodeModelAllowlist(env).includes(model))
+    ) {
+      providers[modelProvider] = {
+        ...providers[modelProvider],
+        models: {
+          ...providers[modelProvider]?.models,
+          [model.slice(`${provider}/`.length)]: { name },
+        },
+      };
+    }
   }
 
   return {

@@ -11,6 +11,7 @@ import {
 import { coalesceTimelineEvents } from "@/client/coalesce-events";
 import type { JsonRecord } from "@/shared/json-value";
 import { SNAPSHOT_DECISION_LIMIT, type RoomDecision, type TimelineEvent } from "@/shared/protocol";
+import { emptyBrief, idleRoom } from "@test/client/fixtures/room";
 
 const maya: RoomDecision["actor"] = { id: "maya", name: "Maya", role: "maintainer", color: "blue" };
 
@@ -56,14 +57,7 @@ function room(events: TimelineEvent[], extra: Partial<CatchUpSource> = {}): Catc
     viewer: { participant: sam, canManage: false, canPrompt: true },
     events: coalesceTimelineEvents(events),
     olderEvents: false,
-    brief: {
-      objective: "",
-      constraints: [],
-      validation: [],
-      revision: 0,
-      review: { status: "draft", round: 0 },
-      reviewComments: [],
-    },
+    brief: emptyBrief(),
     decisions: [],
     permissions: [],
     queue: [],
@@ -274,19 +268,7 @@ describe("whether to interrupt the reader", () => {
 });
 
 describe("agent now", () => {
-  const running = {
-    id: "room",
-    title: "Room",
-    titleAuto: true,
-    repository: "owner/repo",
-    branch: "main",
-    workspaceStatus: "ready" as const,
-    agentStatus: "running" as const,
-    model: "model",
-    workspaceRevision: 0,
-    publishedWorkspaceRevision: 0,
-    autoPublishConfigured: false,
-  };
+  const running = idleRoom({ id: "room", title: "Room", agentStatus: "running" });
 
   it("names the running tool, then the question that blocks it", () => {
     const [called] = tool(1, "a", "edit", { path: "a.ts" });

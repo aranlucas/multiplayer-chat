@@ -1,11 +1,7 @@
 import type { JsonRecord } from "../shared/json-value";
-import type { WorkspaceInfo } from "./workspace";
+import type { RepositoryWorkspace } from "./workspace";
 
-export interface SimulatedWorkspace {
-  ensureReady(): Promise<WorkspaceInfo>;
-  search(query: string): Promise<string>;
-  diff(): Promise<string>;
-}
+export type SimulatedWorkspace = Pick<RepositoryWorkspace, "ensureReady" | "search" | "diff">;
 
 export interface SimulatedQueueItem {
   eventID: string;

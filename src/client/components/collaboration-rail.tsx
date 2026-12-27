@@ -6,13 +6,13 @@ import type {
   PermissionRequest,
   QueuedPrompt,
   TimelineEvent,
-  ImplementationBrief,
-  RoomDecision,
 } from "../../shared/protocol";
 import { formatTime } from "../event-display";
 import { PermissionCard } from "./permission-card";
-import type { DecisionForm } from "../use-decision-form";
-import { ImplementationBrief as ImplementationBriefPanel } from "./implementation-brief";
+import {
+  ImplementationBrief as ImplementationBriefPanel,
+  type ImplementationBriefProps,
+} from "./implementation-brief";
 
 interface CollaborationRailProps {
   participants: Participant[];
@@ -21,16 +21,7 @@ interface CollaborationRailProps {
   events: TimelineEvent[];
   canApprove: boolean;
   onReply: (id: string, reply: "once" | "reject") => void;
-  brief: ImplementationBrief;
-  decisions: RoomDecision[];
-  decisionForm: DecisionForm;
-  onSelectEvent: (id: string) => void;
-  onUpdateBrief: (
-    brief: Pick<ImplementationBrief, "objective" | "constraints" | "validation">,
-  ) => boolean;
-  onStartReview: () => boolean;
-  onReviewComment: (text: string) => boolean;
-  onResolveReview: (outcome: "approved" | "changes_requested", comment?: string) => boolean;
+  briefProps: ImplementationBriefProps;
 }
 
 export function CollaborationRail({
@@ -40,28 +31,11 @@ export function CollaborationRail({
   events,
   canApprove,
   onReply,
-  brief,
-  decisions,
-  decisionForm,
-  onSelectEvent,
-  onUpdateBrief,
-  onStartReview,
-  onReviewComment,
-  onResolveReview,
+  briefProps,
 }: CollaborationRailProps) {
   return (
     <aside className="collaboration-rail">
-      <ImplementationBriefPanel
-        brief={brief}
-        decisions={decisions}
-        canEdit={canApprove}
-        decisionForm={decisionForm}
-        onSelectEvent={onSelectEvent}
-        onUpdate={onUpdateBrief}
-        onStartReview={onStartReview}
-        onReviewComment={onReviewComment}
-        onResolveReview={onResolveReview}
-      />
+      <ImplementationBriefPanel {...briefProps} />
       <section className="collaboration-section participants-section">
         <h2>
           Participants <span>{participants.length}</span>

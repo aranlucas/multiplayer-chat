@@ -12,6 +12,7 @@ import {
   type ServerMessage,
   type TimelineEvent,
 } from "@/shared/protocol";
+import { emptyBrief, idleRoom } from "@test/client/fixtures/room";
 
 // The real client over a scripted connection; e2e/collaboration.e2e.ts covers the real room.
 
@@ -64,7 +65,7 @@ const dependencies: AppDependencies = {
   useRoom,
   usePreviewHandoff: () => ({ transitioning: false, error: undefined, retry: () => {} }),
   useGitHub: () => ({
-    state: { configured: false, authenticated: false, loading: false, creating: false },
+    state: { configured: false, authenticated: false, creating: false },
     connect: () => {},
     createPullRequest: async () => {},
   }),
@@ -97,33 +98,14 @@ function decision(text: string, sourceEventID?: string): RoomDecision {
 function snapshot(events: TimelineEvent[], decisions: RoomDecision[] = []): ServerMessage {
   return {
     type: "snapshot",
-    room: {
-      id: "room-1",
-      title: "Drafts",
-      titleAuto: true,
-      repository: "owner/repo",
-      branch: "main",
-      workspaceStatus: "ready",
-      agentStatus: "idle",
-      model: "model",
-      workspaceRevision: 0,
-      publishedWorkspaceRevision: 0,
-      autoPublishConfigured: false,
-    },
+    room: idleRoom({ title: "Drafts" }),
     viewer: { participant: maya, canPrompt: true, canManage: true },
     models: [],
     participants: [maya],
     events,
     permissions: [],
     queue: [],
-    brief: {
-      objective: "",
-      constraints: [],
-      validation: [],
-      revision: 0,
-      review: { status: "draft", round: 0 },
-      reviewComments: [],
-    },
+    brief: emptyBrief(),
     decisions,
   };
 }

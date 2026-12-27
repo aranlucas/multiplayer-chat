@@ -48,7 +48,6 @@ export interface WorkspaceInfo {
   repository: string;
   branch: string;
   commitSHA: string;
-  directory: string;
 }
 
 interface PullRequestWorkspace extends WorkspaceInfo {
@@ -174,10 +173,6 @@ export class RepositoryWorkspace {
     return { ...workspace, changes: this.changes() };
   }
 
-  syncNativeAgentChanges(changes: WorkspaceChange[]) {
-    this.replaceWorkspaceChanges(changes);
-  }
-
   /** Every file in the workspace, with saved changes applied. */
   files(): WorkspaceEntry[] {
     this.ensureRemoteSchema();
@@ -212,7 +207,8 @@ export class RepositoryWorkspace {
 
   /** Adds to the saved changes. Rejects them all if the result would be too large to publish. */
   saveChanges(updates: WorkspaceChange[]) {
-    const merged = new Map(this.changes().map((change) => [change.path, change]));
+    const before = this.changes();
+    const merged = new Map(before.map((change) => [change.path, change]));
 
     for (const update of updates) {
       merged.set(update.path, update);
@@ -220,9 +216,11 @@ export class RepositoryWorkspace {
 
     parseWorkspaceChanges([...merged.values()]);
 
-    for (const update of updates) {
-      this.storeWorkspaceChange(update);
-    }
+    this.countRevision(before, () => {
+      for (const update of updates) {
+        this.storeWorkspaceChange(update);
+      }
+    });
   }
 
   private async prepare(): Promise<WorkspaceInfo> {
@@ -347,17 +345,15 @@ export class RepositoryWorkspace {
       repository,
       branch,
       commitSHA,
-      directory: `github://${repository}@${commitSHA}`,
     };
   }
 
   private searchRemote(query: string): string {
-    this.ensureRemoteSchema();
     const needle = query.toLowerCase();
     const matches: string[] = [];
-    const files = [...this.remoteFiles()].toSorted(([left], [right]) => left.localeCompare(right));
+    const files = this.remoteFiles().toSorted((left, right) => left.path.localeCompare(right.path));
 
-    for (const [path, content] of files) {
+    for (const { path, content } of files) {
       const lines = content.split("\n");
 
       for (let index = 0; index < lines.length; index += 1) {
@@ -391,34 +387,21 @@ export class RepositoryWorkspace {
       }));
   }
 
-  private remoteFiles(): Map<string, string> {
+  /** The pinned archive's files with the saved changes laid over them: edits replace, deletions drop. */
+  private remoteFiles(): WorkspaceFile[] {
     this.ensureRemoteSchema();
 
-    const files = new Map(
-      this.storage.sql
-        .exec<WorkspaceFile>("SELECT path, content FROM relay_workspace_files")
-        .toArray()
-        .map((file) => [file.path, file.content] as const),
-    );
-
-    for (const change of this.storage.sql
-      .exec<WorkspaceChangeRow>(
-        "SELECT path, content, deleted, executable FROM relay_workspace_changes",
+    return this.storage.sql
+      .exec<WorkspaceFile>(
+        `SELECT path, content FROM relay_workspace_files
+          WHERE path NOT IN (SELECT path FROM relay_workspace_changes)
+        UNION ALL
+        SELECT path, content FROM relay_workspace_changes WHERE deleted = 0`,
       )
-      .toArray()) {
-      if (change.deleted) {
-        files.delete(change.path);
-      } else {
-        files.set(change.path, change.content);
-      }
-    }
-
-    return files;
+      .toArray();
   }
 
   private storeWorkspaceChange(change: WorkspaceChange) {
-    this.ensureRemoteSchema();
-
     const base = this.storage.sql
       .exec<WorkspaceContentRow>(
         "SELECT content FROM relay_workspace_files WHERE path = ?",
@@ -426,7 +409,12 @@ export class RepositoryWorkspace {
       )
       .toArray()[0];
 
-    if ((base && change.content === base.content) || (!base && change.content === null)) {
+    // A chmod leaves the content identical to the base file; keep the row so
+    // the executable flag still reaches the published tree.
+    if (
+      (base && change.content === base.content && change.executable !== true) ||
+      (!base && change.content === null)
+    ) {
       this.storage.sql.exec("DELETE FROM relay_workspace_changes WHERE path = ?", change.path);
 
       return;
@@ -449,18 +437,34 @@ export class RepositoryWorkspace {
     );
   }
 
-  private replaceWorkspaceChanges(value: WorkspaceChange[]) {
+  syncNativeAgentChanges(value: WorkspaceChange[]) {
     const changes = parseWorkspaceChanges(value);
 
-    if (JSON.stringify(this.changes()) === JSON.stringify(changes)) {
+    const before = this.changes();
+
+    if (JSON.stringify(before) === JSON.stringify(changes)) {
       return;
     }
 
-    this.ensureRemoteSchema();
-    this.storage.sql.exec("DELETE FROM relay_workspace_changes");
+    this.countRevision(before, () => {
+      this.storage.sql.exec("DELETE FROM relay_workspace_changes");
 
-    for (const change of changes) {
-      this.storeWorkspaceChange(change);
+      for (const change of changes) {
+        this.storeWorkspaceChange(change);
+      }
+    });
+  }
+
+  private countRevision(before: WorkspaceChange[], write: () => void) {
+    try {
+      write();
+    } finally {
+      // A failed tool call can still leave publishable edits.
+      if (JSON.stringify(this.changes()) !== JSON.stringify(before)) {
+        this.storage.sql.exec(
+          "UPDATE relay_room SET workspace_revision = workspace_revision + 1 WHERE singleton = 1",
+        );
+      }
     }
   }
 
@@ -550,6 +554,8 @@ export function readTarTextFiles(bytes: Uint8Array, limits = archiveLimits) {
   let extendedPath: string | undefined;
   let truncated = false;
   const decoder = new TextDecoder();
+  // File contents keep a leading BOM so published bytes round-trip exactly.
+  const fileDecoder = new TextDecoder("utf-8", { ignoreBOM: true, fatal: true });
   const files: Array<WorkspaceFile> = [];
   let offset = 0;
   let totalBytes = 0;
@@ -598,7 +604,14 @@ export function readTarTextFiles(bytes: Uint8Array, limits = archiveLimits) {
       break;
     }
 
-    files.push({ path, content: decoder.decode(data) });
+    try {
+      files.push({ path, content: fileDecoder.decode(data) });
+    } catch {
+      // Invalid UTF-8 cannot be edited and republished without losing bytes.
+      truncated = true;
+      continue;
+    }
+
     totalBytes += size;
   }
 
@@ -645,7 +658,7 @@ function validateBranch(value: string): string {
   return normalized;
 }
 
-function truncate(value: string): string {
+export function truncate(value: string): string {
   if (value.length <= MAX_TOOL_OUTPUT) {
     return value;
   }

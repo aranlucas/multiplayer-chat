@@ -10,8 +10,15 @@ interface QuestionHeadingProps {
   question: QuestionDisplay;
 }
 
+interface Submission {
+  generation: number | undefined;
+  action: "reply" | "cancel";
+}
+
 interface QuestionCardProps {
   question: QuestionDisplay;
+  /** Changes when the room connection or an error arrives, so a lost reply unlocks the card. */
+  resetSignal?: number;
   onReply: (
     sessionID: string,
     formID: string,
@@ -20,10 +27,11 @@ interface QuestionCardProps {
   onCancel: (sessionID: string, formID: string) => boolean;
 }
 
-export function QuestionCard({ question, onReply, onCancel }: QuestionCardProps) {
+export function QuestionCard({ question, resetSignal, onReply, onCancel }: QuestionCardProps) {
   const [selected, setSelected] = useState<Record<string, string[]>>({});
   const [custom, setCustom] = useState<Record<string, string>>({});
-  const [submitting, setSubmitting] = useState<"reply" | "cancel">();
+  const [attempt, setAttempt] = useState<Submission>();
+  const submitting = attempt?.generation === resetSignal ? attempt?.action : undefined;
 
   const answer = buildAnswer(question.fields, selected, custom);
   const complete = question.fields.every((field) => answerValues(answer[field.key]).length > 0);
@@ -58,7 +66,7 @@ export function QuestionCard({ question, onReply, onCancel }: QuestionCardProps)
     }
 
     if (onReply(question.sessionID, question.formID, answer)) {
-      setSubmitting("reply");
+      setAttempt({ action: "reply", generation: resetSignal });
     }
   }
 
@@ -68,7 +76,7 @@ export function QuestionCard({ question, onReply, onCancel }: QuestionCardProps)
     }
 
     if (onCancel(question.sessionID, question.formID)) {
-      setSubmitting("cancel");
+      setAttempt({ action: "cancel", generation: resetSignal });
     }
   }
 

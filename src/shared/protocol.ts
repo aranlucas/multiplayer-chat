@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { jsonRecordSchema, type JsonRecord } from "./json-value";
+import { jsonRecordSchema } from "./json-value";
 import { textValue } from "./text-value";
 
 export type ParticipantRole = "maintainer" | "contributor";
@@ -19,14 +19,7 @@ export const DEFAULT_BRANCH = "main";
 /** The shared room linked from the landing page. It is a read-only demonstration, never a live agent room. */
 export const DEMO_ROOM_ID = "reconnect-loop";
 
-export interface Participant {
-  id: string;
-  name: string;
-  role: ParticipantRole;
-  color: string;
-  online: boolean;
-  lastSeen: number;
-}
+export type Participant = z.infer<typeof participantSchema>;
 
 export type DeliveryMode = "steer" | "queue";
 
@@ -34,62 +27,13 @@ export const deploymentStatusSchema = z.enum(["waiting", "building", "ready", "f
 
 export type DeploymentStatus = z.infer<typeof deploymentStatusSchema>;
 
-export interface RoomRevision {
-  id: string;
-  sequence: number;
-  workspaceRevision: number;
-  commitSHA: string;
-  status: DeploymentStatus;
-  previewURL?: string;
-  provider?: string;
-  deploymentID?: string;
-  failure?: string;
-  createdAt: number;
-  updatedAt: number;
-  activatedAt?: number;
-}
+export type RoomRevision = z.infer<typeof revisionSchema>;
 
-export interface RoomInfo {
-  id: string;
-  title: string;
-  titleAuto: boolean;
-  repository: string;
-  branch: string;
-  commitSHA?: string;
-  workspaceStatus: "cloning" | "ready" | "error";
-  workspaceError?: string;
-  agentStatus: "idle" | "running" | "paused" | "error";
-  model: string;
-  opencodeSessionID?: string;
-  workspaceRevision: number;
-  publishedWorkspaceRevision: number;
-  pullRequestState?: "open" | "closed" | "merged";
-  pullRequestURL?: string;
-  pullRequestNumber?: number;
-  pullRequestBranch?: string;
-  pullRequestRepository?: string;
-  pullRequestHeadSHA?: string;
-  /** Always false: Relay publishes only when a maintainer confirms. Kept for clients built before that change. */
-  autoPublishConfigured: boolean;
-  latestRevision?: RoomRevision;
-  activeRevision?: RoomRevision;
-}
+export type RoomInfo = z.infer<typeof roomSchema>;
 
-export interface OpenCodeModelOption {
-  id: string;
-  name: string;
-  providerID: string;
-  free: boolean;
-}
+export type OpenCodeModelOption = RoomSnapshot["models"][number];
 
-export interface TimelineEvent {
-  seq: number;
-  id: string;
-  kind: "participant" | "prompt" | "opencode" | "permission" | "system";
-  createdAt: number;
-  actor?: Pick<Participant, "id" | "name" | "role" | "color">;
-  payload: JsonRecord;
-}
+export type TimelineEvent = z.infer<typeof eventSchema>;
 
 export function queuedPrompts(events: TimelineEvent[]): QueuedPrompt[] {
   return events
@@ -97,8 +41,7 @@ export function queuedPrompts(events: TimelineEvent[]): QueuedPrompt[] {
       (event) =>
         event.kind === "prompt" &&
         event.payload.delivery === "queue" &&
-        event.payload.queueStatus === "pending" &&
-        event.actor,
+        event.payload.queueStatus === "pending",
     )
     .flatMap((event) =>
       event.actor
@@ -114,96 +57,26 @@ export function queuedPrompts(events: TimelineEvent[]): QueuedPrompt[] {
     );
 }
 
-export interface PermissionRequest {
-  id: string;
-  sessionID: string;
-  action: string;
-  resources: string[];
-  message?: string;
-  status: "pending" | "approved" | "denied";
-  createdAt: number;
-}
+export type PermissionRequest = z.infer<typeof permissionSchema>;
 
-export interface QueuedPrompt {
-  eventID: string;
-  participant: Pick<Participant, "id" | "name" | "color">;
-  text: string;
-  createdAt: number;
-}
+export type QueuedPrompt = RoomSnapshot["queue"][number];
 
-export type BriefReviewStatus = "draft" | "in_review" | "approved" | "changes_requested";
+export type ImplementationBrief = z.infer<typeof briefSchema>;
 
-export interface BriefReview {
-  status: BriefReviewStatus;
-  round: number;
-  startedAt?: number;
-  startedBy?: Pick<Participant, "id" | "name" | "color">;
-  resolvedAt?: number;
-  resolvedBy?: Pick<Participant, "id" | "name" | "color">;
-}
+export type BriefReview = ImplementationBrief["review"];
 
-export interface BriefReviewComment {
-  id: string;
-  round: number;
-  text: string;
-  actor: Pick<Participant, "id" | "name" | "role" | "color">;
-  createdAt: number;
-}
+export type BriefReviewStatus = BriefReview["status"];
 
-export interface ImplementationBrief {
-  objective: string;
-  constraints: string[];
-  validation: string[];
-  revision: number;
-  review: BriefReview;
-  reviewComments: BriefReviewComment[];
-  updatedAt?: number;
-  updatedBy?: Pick<Participant, "id" | "name" | "color">;
-}
+export type BriefReviewComment = ImplementationBrief["reviewComments"][number];
 
-export interface RoomDecision {
-  id: string;
-  text: string;
-  rationale?: string;
-  sourceEventID?: string;
-  actor: Pick<Participant, "id" | "name" | "role" | "color">;
-  createdAt: number;
-}
+export type RoomDecision = z.infer<typeof decisionSchema>;
 
 /** What the server lets this connection do; roles come from the Relay session, never from the client. */
-export interface RoomViewer {
-  participant: Pick<Participant, "id" | "name" | "role" | "color">;
-  canPrompt: boolean;
-  canManage: boolean;
-  notice?: string;
-}
+export type RoomViewer = NonNullable<RoomSnapshot["viewer"]>;
 
-export interface RoomSnapshot {
-  type: "snapshot";
-  room: RoomInfo;
-  models: OpenCodeModelOption[];
-  participants: Participant[];
-  events: TimelineEvent[];
-  permissions: PermissionRequest[];
-  queue: QueuedPrompt[];
-  brief: ImplementationBrief;
-  decisions: RoomDecision[];
-  viewer?: RoomViewer;
-}
+export type RoomSnapshot = Extract<ServerMessage, { type: "snapshot" }>;
 
-export type ServerMessage =
-  | RoomSnapshot
-  | { type: "event"; event: TimelineEvent }
-  | { type: "presence"; participants: Participant[] }
-  | { type: "room"; room: RoomInfo }
-  | { type: "permissions"; permissions: PermissionRequest[] }
-  | {
-      type: "planning";
-      brief: ImplementationBrief;
-      decisions: RoomDecision[];
-    }
-  | { type: "ack"; requestID?: string }
-  | { type: "error"; message: string; requestID?: string };
+export type ServerMessage = z.infer<typeof serverMessageSchema>;
 
 export type ClientMessage =
   | { type: "prompt"; text: string; delivery: DeliveryMode; requestID?: string }
@@ -464,6 +337,7 @@ const roomSchema = z.object({
   pullRequestBranch: z.string().optional(),
   pullRequestRepository: z.string().optional(),
   pullRequestHeadSHA: z.string().optional(),
+  /** Always false: Relay publishes only when a maintainer confirms. Kept for clients built before that change. */
   autoPublishConfigured: z.boolean(),
   latestRevision: revisionSchema.optional(),
   activeRevision: revisionSchema.optional(),

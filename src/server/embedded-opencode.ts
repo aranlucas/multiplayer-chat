@@ -1,7 +1,7 @@
-import { WORKSPACE_DIRECTORY } from "./workspace-path";
+import { WORKSPACE_DIRECTORY } from "../shared/workspace-change";
 import { z } from "zod";
-import { jsonRecord, parseJsonRecord, type JsonRecord, type JsonValue } from "../shared/json-value";
-import { InactiveAgentTurnError } from "./agent-turn";
+import { jsonRecord, parseJsonRecord, type JsonRecord } from "../shared/json-value";
+import { InactiveAgentTurnError } from "./inactive-agent-turn-error";
 import type { OpenCodeWorkerd } from "@opencode/sdk/workerd";
 import type { OpenCodeModelOption } from "../shared/protocol";
 import type { WorkspaceChange } from "../shared/workspace-change";
@@ -9,7 +9,6 @@ import type { RepositoryWorkspace } from "./workspace";
 import type { WorkspaceShell } from "./workspace-shell";
 
 interface EmbeddedTurnRequest {
-  roomID: string;
   prompt: string;
   delivery: "steer" | "queue";
   model: string;
@@ -25,12 +24,7 @@ export type NativeRunnerEvent =
   | { type: "session"; sessionID: string }
   | { type: "accepted" }
   | { type: "opencode"; cursor?: string; event: JsonRecord }
-  | { type: "changes"; changes: WorkspaceChange[] }
-  | {
-      type: "result";
-      status: "succeeded" | "failed" | "interrupted";
-      durationMs: number;
-    };
+  | { type: "changes"; changes: WorkspaceChange[] };
 
 export interface EmbeddedTurnResult {
   sessionID: string;
@@ -124,7 +118,6 @@ export class EmbeddedOpenCodeRunner {
     request: EmbeddedTurnRequest,
     onEvent?: (event: NativeRunnerEvent) => void | Promise<void>,
   ): Promise<EmbeddedTurnResult> {
-    const startedAt = Date.now();
     const opencode = await this.host;
 
     if (request.isRunning?.() === false) {
@@ -162,11 +155,9 @@ export class EmbeddedOpenCodeRunner {
 
     const eventTask = (async () => {
       try {
-        for await (const event of opencode.events.subscribe({
+        for await (const record of opencode.events.subscribe({
           signal: controller.signal,
         })) {
-          const record = parseJsonRecord(event);
-
           if (eventSessionID(record) !== session.id) {
             continue;
           }
@@ -298,11 +289,6 @@ export class EmbeddedOpenCodeRunner {
 
     const latest = await opencode.sessions.get({ sessionID: session.id });
     const status = latest.outcome ?? observedStatus ?? "succeeded";
-    await onEvent?.({
-      type: "result",
-      status,
-      durationMs: Date.now() - startedAt,
-    });
 
     return { sessionID: session.id, status, changes, cursor };
   }
@@ -403,14 +389,14 @@ function deferredProviderFailure(event: JsonRecord): Error | undefined {
     return undefined;
   }
 
-  const data = asRecord(event.data);
+  const data = jsonRecord(event.data);
   const retryAt = z.number().catch(0).parse(data.at);
 
   if (!retryAt || retryAt <= Date.now() + 60_000) {
     return undefined;
   }
 
-  const providerError = asRecord(data.error);
+  const providerError = jsonRecord(data.error);
 
   const message = z.string().catch("Provider request failed").parse(providerError.message);
 
@@ -462,8 +448,4 @@ function terminalStatus(event: JsonRecord): EmbeddedTurnResult["status"] | undef
   }
 
   return undefined;
-}
-
-function asRecord(value: JsonValue | undefined): JsonRecord {
-  return jsonRecord(value);
 }

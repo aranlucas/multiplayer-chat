@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CatchUpSource } from "@/client/catch-up";
 import { createCatchUpSession, readSeen, RETURN_AFTER, writeSeen } from "@/client/catch-up-session";
 import type { TimelineEvent } from "@/shared/protocol";
+import { emptyBrief } from "@test/client/fixtures/room";
 
 const key = "seen";
 
@@ -27,14 +28,7 @@ function room(prompts: number): CatchUpSource {
     viewer: undefined,
     events,
     olderEvents: false,
-    brief: {
-      objective: "",
-      constraints: [],
-      validation: [],
-      revision: 0,
-      review: { status: "draft", round: 0 },
-      reviewComments: [],
-    },
+    brief: emptyBrief(),
     decisions: [],
     permissions: [],
     queue: [],

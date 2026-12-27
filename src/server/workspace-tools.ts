@@ -1,14 +1,13 @@
-import { WORKSPACE_DIRECTORY } from "./workspace-path";
+import { posix } from "node:path";
+import { WORKSPACE_DIRECTORY } from "../shared/workspace-change";
 import { z } from "zod";
 import type { JsonRecord, JsonValue } from "../shared/json-value";
-import { jsonRecordSchema, parseJsonRecord } from "../shared/json-value";
-import type { RepositoryWorkspace } from "./workspace";
+import { parseJsonRecord } from "../shared/json-value";
+import { truncate, type RepositoryWorkspace } from "./workspace";
 import { Plugin } from "@opencode/plugin";
 import type * as Tool from "@opencode/plugin/promise/tool";
 import { replaceExact } from "../shared/exact-edit";
 import type { ShellResult, WorkspaceShell } from "./workspace-shell";
-
-const MAX_TOOL_OUTPUT = 60_000;
 
 const MAX_TIMEOUT = 60_000;
 
@@ -21,9 +20,8 @@ interface WorkspaceTool {
   name: string;
   description: string;
   input: Tool.Info["input"];
-  options: Tool.Info["options"];
   execute(
-    raw: JsonValue,
+    input: JsonRecord,
     tool: Pick<Tool.ToolContext, "progress">,
   ): Promise<{ content: string; metadata?: JsonRecord }>;
 }
@@ -46,9 +44,7 @@ export function workspaceToolDefinitions({
         required: ["command"],
         additionalProperties: false,
       },
-      options: { codemode: false },
-      execute: async (raw: JsonValue, tool: Pick<Tool.ToolContext, "progress">) => {
-        const input = asRecord(raw);
+      execute: async (input: JsonRecord, tool: Pick<Tool.ToolContext, "progress">) => {
         const command = requiredString(input.command, "command");
         const cwd = resolveWorkspacePath(optionalString(input.workdir) ?? WORKSPACE_DIRECTORY);
         const timeout = optionalInteger(input.timeout);
@@ -77,9 +73,7 @@ export function workspaceToolDefinitions({
         required: ["path"],
         additionalProperties: false,
       },
-      options: { codemode: false },
-      execute: async (raw: JsonValue) => {
-        const input = asRecord(raw);
+      execute: async (input: JsonRecord) => {
         await workspace.ensureReady();
         const path = resolveWorkspacePath(requiredString(input.path, "path"));
         const offset = optionalInteger(input.offset) ?? 1;
@@ -123,9 +117,7 @@ export function workspaceToolDefinitions({
         required: ["path", "content"],
         additionalProperties: false,
       },
-      options: { codemode: false },
-      execute: async (raw: JsonValue) => {
-        const input = asRecord(raw);
+      execute: async (input: JsonRecord) => {
         await workspace.ensureReady();
         const path = resolveWorkspacePath(requiredString(input.path, "path"));
         const content = requiredString(input.content, "content", true);
@@ -150,9 +142,7 @@ export function workspaceToolDefinitions({
         required: ["path", "oldString", "newString"],
         additionalProperties: false,
       },
-      options: { codemode: false },
-      execute: async (raw: JsonValue) => {
-        const input = asRecord(raw);
+      execute: async (input: JsonRecord) => {
         await workspace.ensureReady();
         const path = resolveWorkspacePath(requiredString(input.path, "path"));
         const current = workspace.readFile(relativeWorkspacePath(path));
@@ -187,9 +177,7 @@ export function workspaceToolDefinitions({
         required: ["pattern"],
         additionalProperties: false,
       },
-      options: { codemode: false },
-      execute: async (raw: JsonValue) => {
-        const input = asRecord(raw);
+      execute: async (input: JsonRecord) => {
         await workspace.ensureReady();
         const pattern = requiredString(input.pattern, "pattern");
 
@@ -219,9 +207,7 @@ export function workspaceToolDefinitions({
         required: ["pattern"],
         additionalProperties: false,
       },
-      options: { codemode: false },
-      execute: async (raw: JsonValue) => {
-        const input = asRecord(raw);
+      execute: async (input: JsonRecord) => {
         await workspace.ensureReady();
 
         const path = relativeWorkspacePath(resolveWorkspacePath(optionalString(input.path) ?? "."));
@@ -265,6 +251,7 @@ export function workspaceTools(dependencies: WorkspaceToolDependencies) {
         for (const tool of workspaceToolDefinitions(dependencies)) {
           draft.add({
             ...tool,
+            options: { codemode: false },
             execute: (raw, context) => tool.execute(parseJsonRecord(raw), context),
           });
         }
@@ -280,22 +267,7 @@ export function workspaceTools(dependencies: WorkspaceToolDependencies) {
 }
 
 function resolveWorkspacePath(value: string): string {
-  const raw = value.startsWith("/") ? value : `${WORKSPACE_DIRECTORY}/${value}`;
-  const parts: string[] = [];
-
-  for (const part of raw.split("/")) {
-    if (!part || part === ".") {
-      continue;
-    }
-
-    if (part === "..") {
-      parts.pop();
-    } else {
-      parts.push(part);
-    }
-  }
-
-  const normalized = `/${parts.join("/")}`;
+  const normalized = posix.resolve(WORKSPACE_DIRECTORY, value);
 
   if (normalized !== WORKSPACE_DIRECTORY && !normalized.startsWith(`${WORKSPACE_DIRECTORY}/`)) {
     throw new Error(`Tool paths must stay inside ${WORKSPACE_DIRECTORY}`);
@@ -305,11 +277,7 @@ function resolveWorkspacePath(value: string): string {
 }
 
 function relativeWorkspacePath(path: string): string {
-  if (path === WORKSPACE_DIRECTORY) {
-    return ".";
-  }
-
-  return path.slice(WORKSPACE_DIRECTORY.length + 1);
+  return posix.relative(WORKSPACE_DIRECTORY, path) || ".";
 }
 
 function formatCommandResult(result: ShellResult) {
@@ -345,16 +313,6 @@ function directoryEntries(paths: string[], directory: string): string[] {
   return [...entries].toSorted();
 }
 
-function asRecord(value: JsonValue): JsonRecord {
-  const parsed = jsonRecordSchema.safeParse(value);
-
-  if (!parsed.success) {
-    throw new Error("Tool input must be an object");
-  }
-
-  return parsed.data;
-}
-
 function requiredString(value: JsonValue | undefined, field: string, allowEmpty = false): string {
   return z
     .string({ error: `${field} must be a${allowEmpty ? "" : " non-empty"} string` })
@@ -372,10 +330,4 @@ function optionalInteger(value: JsonValue | undefined): number | undefined {
   const parsed = z.number().int().safeParse(value);
 
   return parsed.success ? parsed.data : undefined;
-}
-
-function truncate(value: string): string {
-  return value.length <= MAX_TOOL_OUTPUT
-    ? value
-    : `${value.slice(0, MAX_TOOL_OUTPUT)}\n… output truncated`;
 }

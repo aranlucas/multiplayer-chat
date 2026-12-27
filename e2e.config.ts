@@ -14,8 +14,6 @@ export default {
           args: [
             "exec",
             "vite",
-            "--config",
-            "vite.e2e.config.ts",
             "--mode",
             "e2e",
             "--host",

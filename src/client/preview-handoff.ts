@@ -1,6 +1,5 @@
 import { z } from "zod";
 import { responseError } from "./response-error";
-import { textOrFallback } from "../shared/text-fallback";
 import type { HandoffClientState, HandoffParticipant } from "../shared/handoff";
 
 interface HandoffSnapshot {
@@ -37,7 +36,6 @@ export function startHandoff(
         return;
       }
 
-      window.sessionStorage.setItem(`relay:${current.roomID}:draft`, state.clientState.draft);
       window.sessionStorage.setItem(
         `relay:${current.roomID}:mobile-tab`,
         state.clientState.mobileTab,
@@ -91,13 +89,5 @@ async function requestHandoff(
     throw await responseError(response, "Unable to move to the preview");
   }
 
-  const result = z
-    .object({ url: z.string().optional(), error: z.string().optional() })
-    .parse(await response.json());
-
-  if (!result.url) {
-    throw new Error(textOrFallback(result.error, "Unable to move to the preview"));
-  }
-
-  return result.url;
+  return z.object({ url: z.string().min(1) }).parse(await response.json()).url;
 }

@@ -90,6 +90,7 @@ it("ignores malformed unrelated cookies while reading valid and absent sessions"
 
 it.each([
   String.raw`/\evil.example`,
+  "//",
   "//evil.example",
   "/\t/evil.example",
   "/\n/evil.example",

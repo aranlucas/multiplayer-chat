@@ -22,50 +22,46 @@ it("keeps the prompt and interleaved parts through a long stream, reconnect and 
     return message.events;
   };
 
-  try {
-    for (let i = 0; i < 510; i++) {
+  for (let i = 0; i < 510; i++) {
+    room.nativeEvent({
+      type: "opencode",
+      event: { type: "session.text.delta", data: { ...identity, delta: "a" } },
+    });
+
+    if (i === 1) {
       room.nativeEvent({
         type: "opencode",
-        event: { type: "session.text.delta", data: { ...identity, delta: "a" } },
+        event: { type: "session.reasoning.delta", data: { ...identity, delta: "thinking" } },
       });
-
-      if (i === 1) {
-        room.nativeEvent({
-          type: "opencode",
-          event: { type: "session.reasoning.delta", data: { ...identity, delta: "thinking" } },
-        });
-      }
     }
-
-    const partial = await snapshot();
-    expect(partial).toMatchObject([
-      { id: "first" },
-      { payload: { event: { data: { delta: "a".repeat(510) } } } },
-      { payload: { event: { data: { delta: "thinking" } } } },
-    ]);
-    room.nativeEvent({
-      type: "opencode",
-      cursor: "12",
-      event: { type: "session.text.ended", data: { ...identity, text: "Corrected." } },
-    });
-    room.nativeEvent({
-      type: "opencode",
-      event: { type: "session.reasoning.ended", data: { ...identity, text: "" } },
-    });
-    room.nativeEvent({
-      type: "opencode",
-      event: { type: "session.reasoning.ended", data: identity },
-    });
-    expect(await snapshot()).toMatchObject([
-      { id: "first" },
-      {
-        id: partial[1].id,
-        seq: partial[1].seq,
-        payload: { event: { type: "session.text.ended", data: { text: "Corrected." } } },
-      },
-      { payload: { event: { type: "session.reasoning.ended", data: { text: "thinking" } } } },
-    ]);
-  } finally {
-    database.close();
   }
+
+  const partial = await snapshot();
+  expect(partial).toMatchObject([
+    { id: "first" },
+    { payload: { event: { data: { delta: "a".repeat(510) } } } },
+    { payload: { event: { data: { delta: "thinking" } } } },
+  ]);
+  room.nativeEvent({
+    type: "opencode",
+    cursor: "12",
+    event: { type: "session.text.ended", data: { ...identity, text: "Corrected." } },
+  });
+  room.nativeEvent({
+    type: "opencode",
+    event: { type: "session.reasoning.ended", data: { ...identity, text: "" } },
+  });
+  room.nativeEvent({
+    type: "opencode",
+    event: { type: "session.reasoning.ended", data: identity },
+  });
+  expect(await snapshot()).toMatchObject([
+    { id: "first" },
+    {
+      id: partial[1].id,
+      seq: partial[1].seq,
+      payload: { event: { type: "session.text.ended", data: { text: "Corrected." } } },
+    },
+    { payload: { event: { type: "session.reasoning.ended", data: { text: "thinking" } } } },
+  ]);
 });

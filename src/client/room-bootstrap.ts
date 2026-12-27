@@ -1,11 +1,15 @@
 import { seenStorageKey, writeSeen } from "./catch-up-session";
 import { draftStorageKey, writeDraft } from "./draft-storage";
 import { responseError } from "./response-error";
-import { handoffClientStateSchema, type HandoffClientState } from "../shared/handoff";
+import {
+  handoffClientStateSchema,
+  handoffParticipantSchema as roomIdentitySchema,
+  type HandoffClientState,
+  type HandoffParticipant as RoomIdentity,
+} from "../shared/handoff";
 import { DEMO_ROOM_ID } from "../shared/protocol";
-import { textOrFallback } from "../shared/text-fallback";
 import { z } from "zod";
-import { getIdentity, rememberIdentity, roomIdentitySchema, type RoomIdentity } from "./use-room";
+import { getIdentity, rememberIdentity } from "./use-room";
 
 export interface RelayBootstrap {
   roomID: string;
@@ -30,8 +34,6 @@ export async function createThread(
   const response = await fetch("/api/rooms", {
     method: "POST",
     credentials: "same-origin",
-    headers: { "Content-Type": "application/json" },
-    body: "{}",
   });
 
   if (response.status === 401) {
@@ -54,7 +56,7 @@ export async function resolveRelayBootstrap(): Promise<RelayBootstrap> {
   const params = new URLSearchParams(window.location.search);
   const storedControl = window.sessionStorage.getItem("relay:control-origin");
 
-  const controlOrigin = safeOrigin(
+  const controlOrigin = await trustedControlOrigin(
     params.get("control") ?? storedControl ?? window.location.origin,
   );
 
@@ -83,15 +85,10 @@ export async function resolveRelayBootstrap(): Promise<RelayBootstrap> {
 
   const result = z
     .object({
-      participant: roomIdentitySchema.optional(),
+      participant: roomIdentitySchema,
       clientState: handoffClientStateSchema.optional(),
-      error: z.string().optional(),
     })
     .parse(await response.json());
-
-  if (!result.participant) {
-    throw new Error(textOrFallback(result.error, "Unable to enter the deployed room"));
-  }
 
   rememberIdentity(roomID, result.participant);
 
@@ -135,8 +132,44 @@ function rememberClientState(roomID: string, state: RelayBootstrap["resumeState"
   }
 }
 
+const readinessSchema = z.object({ ready: z.literal(true), controlPlaneOrigin: z.string() });
+
+async function trustedControlOrigin(candidate: string): Promise<string> {
+  const origin = safeOrigin(candidate);
+
+  if (origin === window.location.origin) {
+    return origin;
+  }
+
+  // Only this preview's own Worker can authorize a cross-origin handoff.
+  try {
+    const response = await fetch("/__relay/ready", {
+      credentials: "same-origin",
+      redirect: "error",
+      signal: AbortSignal.timeout(5000),
+    });
+
+    if (response.ok) {
+      const readiness = readinessSchema.parse(await response.json());
+
+      if (safeOrigin(readiness.controlPlaneOrigin) === origin) {
+        return origin;
+      }
+    }
+  } catch {
+    return window.location.origin;
+  }
+
+  return window.location.origin;
+}
+
 function safeOrigin(value: string): string {
-  const url = new URL(value, window.location.origin);
+  const url = URL.parse(value, window.location.origin);
+
+  if (!url) {
+    return window.location.origin;
+  }
+
   const local = url.hostname === "127.0.0.1" || url.hostname === "localhost";
 
   if (url.protocol !== "https:" && !(local && url.protocol === "http:")) {

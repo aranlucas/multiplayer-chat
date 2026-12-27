@@ -6,7 +6,6 @@ import {
   CircleDotDashed,
   CircleHelp,
   Copy,
-  GitPullRequest,
   LoaderCircle,
   Terminal,
   UserRound,
@@ -31,6 +30,8 @@ interface TranscriptProps {
     answer: Record<string, string | string[]>,
   ) => boolean;
   onQuestionCancel: (sessionID: string, formID: string) => boolean;
+  /** Forwarded to question cards so a lost reply re-enables them. */
+  questionResetSignal?: number;
 }
 
 interface TranscriptRowProps {
@@ -42,6 +43,7 @@ interface TranscriptRowProps {
 interface TranscriptEventProps extends TranscriptRowProps {
   onQuestionReply: TranscriptProps["onQuestionReply"];
   onQuestionCancel: TranscriptProps["onQuestionCancel"];
+  questionResetSignal?: number;
 }
 
 export function Transcript({
@@ -53,6 +55,7 @@ export function Transcript({
   onReply,
   onQuestionReply,
   onQuestionCancel,
+  questionResetSignal,
 }: TranscriptProps) {
   const selectedRef = useRef<HTMLDivElement>(null);
 
@@ -85,6 +88,7 @@ export function Transcript({
               elementRef={event.id === selectedID ? selectedRef : undefined}
               onQuestionReply={onQuestionReply}
               onQuestionCancel={onQuestionCancel}
+              questionResetSignal={questionResetSignal}
             />
           ))}
           {pendingPermission ? (
@@ -110,6 +114,7 @@ const TranscriptEvent = memo(function TranscriptEvent({
   elementRef,
   onQuestionReply,
   onQuestionCancel,
+  questionResetSignal,
 }: TranscriptEventProps) {
   const display = displayEvent(event);
 
@@ -130,7 +135,12 @@ const TranscriptEvent = memo(function TranscriptEvent({
         <ToolEvent display={display} />
       ) : display.type === "question" ? (
         <div className="event-body question-event-body">
-          <QuestionCard question={display} onReply={onQuestionReply} onCancel={onQuestionCancel} />
+          <QuestionCard
+            question={display}
+            resetSignal={questionResetSignal}
+            onReply={onQuestionReply}
+            onCancel={onQuestionCancel}
+          />
         </div>
       ) : (
         <EventBody display={display} />
@@ -145,7 +155,6 @@ const eventIcons = {
   prompt: UserRound,
   reasoning: Bot,
   text: Bot,
-  diff: GitPullRequest,
   permission: CircleDotDashed,
   participant: CircleDotDashed,
   system: CircleDotDashed,
@@ -169,15 +178,7 @@ function EventBody({ display }: EventBodyProps) {
           <LoaderCircle className="spin" size={14} />
         ) : null}
       </div>
-      {display.type === "diff" ? (
-        <div className="diff-summary">
-          <span>{display.title}</span>
-          <b>+{display.additions}</b>
-          <em>−{display.deletions}</em>
-        </div>
-      ) : (
-        <p>{display.detail}</p>
-      )}
+      <p>{display.detail}</p>
     </div>
   );
 }

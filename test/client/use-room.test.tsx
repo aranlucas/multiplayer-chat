@@ -2,6 +2,7 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { useRoom } from "@/client/use-room";
+import { idleRoom } from "@test/client/fixtures/room";
 
 const identity = { id: "alice", name: "Alice", role: "maintainer" as const };
 
@@ -97,19 +98,7 @@ it("is in sync only once the connection's own snapshot arrives, and knows if his
 
     const { models, participants, permissions, queue, brief, decisions } = result.current.state;
 
-    const room = {
-      id: "busy-room",
-      title: "Busy",
-      titleAuto: true,
-      repository: "owner/repo",
-      branch: "main",
-      workspaceStatus: "ready",
-      agentStatus: "idle",
-      model: "model",
-      workspaceRevision: 0,
-      publishedWorkspaceRevision: 0,
-      autoPublishConfigured: false,
-    };
+    const room = idleRoom({ id: "busy-room", title: "Busy" });
 
     act(() => {
       socket.dispatchEvent(
@@ -142,4 +131,34 @@ it("is in sync only once the connection's own snapshot arrives, and knows if his
   });
   receiveSnapshot(sockets[1], 2);
   expect(result.current.state).toMatchObject({ synced: true, olderEvents: true });
+});
+
+it("clears an earlier room error on acknowledgement and treats repeated failures as new attempts", () => {
+  vi.stubGlobal("WebSocket", RoomSocket);
+  const { result } = renderHook(() => useRoom("live-room", identity));
+  const socket = sockets[0];
+
+  const fail = () =>
+    socket.dispatchEvent(
+      new MessageEvent("message", {
+        data: JSON.stringify({ type: "error", message: "Answer rejected" }),
+      }),
+    );
+
+  act(() => {
+    sockets[0].dispatchEvent(new Event("open"));
+    fail();
+  });
+  const attempt = result.current.state.questionReset;
+  expect(result.current.state.error).toBe("Answer rejected");
+  act(() => {
+    fail();
+  });
+  expect(result.current.state.questionReset).not.toBe(attempt);
+  act(() => {
+    sockets[0].dispatchEvent(
+      new MessageEvent("message", { data: JSON.stringify({ type: "ack" }) }),
+    );
+  });
+  expect(result.current.state.error).toBeUndefined();
 });

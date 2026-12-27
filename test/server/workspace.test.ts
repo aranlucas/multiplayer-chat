@@ -1,6 +1,7 @@
 /// <reference types="node" />
 import { describe, expect, it, vi } from "vitest";
 import { replaceExact } from "@/shared/exact-edit";
+import { importedWorkspace } from "@test/server/fixtures/workspace";
 import { sqliteStorage } from "@test/server/fixtures/sqlite-storage";
 import { RepositoryWorkspace, readTarTextFiles } from "@/server/workspace";
 
@@ -13,6 +14,14 @@ describe("replaceExact", () => {
   it("directs the agent to re-read after stale content", () => {
     expect(() => replaceExact("actual", "stale", "next", false)).toThrow("Re-read the file");
   });
+
+  it("inserts newString literally instead of interpreting dollar-pattern replacements", () => {
+    const newString = "const price = $$; /* $& ${x} $` $' */\n  next;";
+    const expected = `a${newString}b`;
+
+    expect(replaceExact("aXb", "X", newString, false)).toBe(expected);
+    expect(replaceExact("aXbXc", "X", newString, true)).toBe(`a${newString}b${newString}c`);
+  });
 });
 
 // Exercise checkpoint and migration SQL against a real SQLite database.
@@ -20,8 +29,8 @@ describe("published workspace association", () => {
   it("retains the same PR through changed, repeated, and reverted checkpoints", async () => {
     const { DatabaseSync } = await import("node:sqlite");
     const database = new DatabaseSync(":memory:");
-    database.exec(`CREATE TABLE relay_room (singleton INTEGER PRIMARY KEY, pull_request_url TEXT, pull_request_branch TEXT, pull_request_number INTEGER, pull_request_head_sha TEXT);
-      INSERT INTO relay_room VALUES (1, 'https://github.com/owner/repo/pull/30', 'relay/feature', 30, 'published');`);
+    database.exec(`CREATE TABLE relay_room (singleton INTEGER PRIMARY KEY, pull_request_url TEXT, pull_request_branch TEXT, pull_request_number INTEGER, pull_request_head_sha TEXT, workspace_revision INTEGER NOT NULL);
+      INSERT INTO relay_room VALUES (1, 'https://github.com/owner/repo/pull/30', 'relay/feature', 30, 'published', 0);`);
 
     const { sql } = sqliteStorage(database);
 
@@ -44,22 +53,17 @@ describe("published workspace association", () => {
         ).toEqual({ url: "https://github.com/owner/repo/pull/30", branch: "relay/feature" });
       }
 
-      database.exec(
-        "ALTER TABLE relay_room ADD COLUMN workspace_revision INTEGER NOT NULL DEFAULT 1",
-      );
       vi.spyOn(workspace, "ensureReady").mockResolvedValue({
         repository: "owner/repo",
         branch: "main",
         commitSHA: "base",
-        directory: "/workspace/repository",
       });
       workspace.syncNativeAgentChanges([{ path: "feature.ts", content: "published snapshot" }]);
       const snapshot = await workspace.pullRequestWorkspace();
-      database.exec("UPDATE relay_room SET workspace_revision = 2");
       workspace.syncNativeAgentChanges([{ path: "feature.ts", content: "newer edit" }]);
-      expect(snapshot.workspaceRevision).toBe(1);
+      expect(snapshot.workspaceRevision).toBe(4);
       expect(snapshot.changes).toEqual([{ path: "feature.ts", content: "published snapshot" }]);
-      expect((await workspace.pullRequestWorkspace()).workspaceRevision).toBe(2);
+      expect((await workspace.pullRequestWorkspace()).workspaceRevision).toBe(5);
     } finally {
       database.close();
     }
@@ -111,9 +115,9 @@ describe("published workspace association", () => {
   });
 });
 
-function tarEntry(name: string, content: string, type = "0") {
+function tarEntry(name: string, content: string | Uint8Array, type = "0") {
   const encoder = new TextEncoder();
-  const data = encoder.encode(content);
+  const data = content instanceof Uint8Array ? content : encoder.encode(content);
   const entry = new Uint8Array(512 + Math.ceil(data.length / 512) * 512);
   entry.set(encoder.encode(name));
   entry.set(encoder.encode(data.length.toString(8).padStart(11, "0")), 124);
@@ -123,7 +127,53 @@ function tarEntry(name: string, content: string, type = "0") {
   return entry;
 }
 
+type ExecutableRow = { executable: number };
+
+describe("saved workspace changes", () => {
+  it("keeps a chmod-only change so publication can restore the executable bit", () => {
+    const database = sqliteStorage();
+    const workspace = importedWorkspace(database, { "run.sh": "echo ok" });
+
+    try {
+      workspace.syncNativeAgentChanges([{ path: "run.sh", content: "echo ok", executable: true }]);
+      expect(
+        database.sql
+          .exec<ExecutableRow>(
+            "SELECT executable FROM relay_workspace_changes WHERE path = 'run.sh'",
+          )
+          .one().executable,
+      ).toBe(1);
+    } finally {
+      database.close();
+    }
+  });
+});
+
 describe("GitHub archive workspace", () => {
+  it("keeps a leading BOM and excludes files whose bytes are not plain UTF-8", () => {
+    const entries = [
+      tarEntry("root/bom.txt", new Uint8Array([0xef, 0xbb, 0xbf, 0x61])),
+      tarEntry("root/latin1.txt", new Uint8Array([0x61, 0xe9, 0x0a])),
+      tarEntry("root/ok.txt", "fine"),
+    ];
+
+    const archive = new Uint8Array(entries.reduce((total, entry) => total + entry.length, 0));
+    let offset = 0;
+
+    for (const entry of entries) {
+      archive.set(entry, offset);
+      offset += entry.length;
+    }
+
+    expect(readTarTextFiles(archive)).toEqual({
+      files: [
+        { path: "bom.txt", content: "\uFEFFa" },
+        { path: "ok.txt", content: "fine" },
+      ],
+      truncated: true,
+    });
+  });
+
   it.each([
     { maxFiles: 1, maxBytes: 50, maxFileBytes: 50 },
     { maxFiles: 5, maxBytes: 5, maxFileBytes: 50 },

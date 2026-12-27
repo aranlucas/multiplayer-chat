@@ -46,7 +46,6 @@ const workspace = {
   repository: "owner/repo",
   branch: "main",
   commitSHA: BASE_COMMIT,
-  directory: "/workspace/repository",
 };
 
 const maintainer: Actor = { id: "sidequest:maya", name: "maya", role: "maintainer", color: "blue" };
@@ -57,8 +56,6 @@ const contributor: Actor = {
   role: "contributor",
   color: "green",
 };
-
-const databases: ReturnType<typeof roomContext>["database"][] = [];
 
 let ensureReady: MockInstance<RepositoryWorkspace["ensureReady"]>;
 
@@ -76,15 +73,10 @@ beforeEach(() => {
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
-
-  for (const database of databases.splice(0)) {
-    database.close();
-  }
 });
 
 function openRoom(roomID = "room-1") {
   const fixture = roomContext(roomID);
-  databases.push(fixture.database);
 
   return { ...fixture, room: new TestRoom(fixture.context, liveEnv, { runner }) };
 }

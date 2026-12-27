@@ -88,6 +88,7 @@ export function Header({
   async function share() {
     try {
       await navigator.clipboard.writeText(window.location.href);
+      setShareError(undefined);
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1_800);
     } catch {

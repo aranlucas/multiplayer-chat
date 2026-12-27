@@ -3,8 +3,6 @@ import type { RoomInfo } from "../shared/protocol";
 
 type AgentTurnStateRow = { agent_turn_generation: number; agent_status: RoomInfo["agentStatus"] };
 
-export { InactiveAgentTurnError } from "./inactive-agent-turn-error";
-
 export interface AgentTurn {
   /** Checkpoints may still be saved after pause, until another turn takes ownership. */
   isCurrent: () => boolean;

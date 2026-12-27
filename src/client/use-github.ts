@@ -1,17 +1,14 @@
 import { responseError } from "./response-error";
-import { textOrFallback } from "../shared/text-fallback";
 import { z } from "zod";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 interface GitHubUser {
   login: string;
-  avatarURL?: string;
 }
 
 interface GitHubState {
   configured: boolean;
   authenticated: boolean;
-  loading: boolean;
   creating: boolean;
   user?: GitHubUser;
   error?: string;
@@ -20,15 +17,11 @@ interface GitHubState {
 const initialState: GitHubState = {
   configured: false,
   authenticated: false,
-  loading: true,
   creating: false,
 };
 
 export function useGitHub(roomID: string, controlOrigin = window.location.origin) {
-  const [state, setState] = useState(() => ({
-    ...initialState,
-    loading: controlOrigin === window.location.origin,
-  }));
+  const [state, setState] = useState(initialState);
 
   const creatingRef = useRef(false);
 
@@ -51,11 +44,11 @@ export function useGitHub(roomID: string, controlOrigin = window.location.origin
           .object({
             configured: z.boolean(),
             authenticated: z.boolean(),
-            user: z.object({ login: z.string(), avatarURL: z.string().optional() }).optional(),
+            user: z.object({ login: z.string() }).optional(),
           })
           .parse(await response.json());
       })
-      .then((session) => setState((current) => ({ ...current, ...session, loading: false })))
+      .then((session) => setState((current) => ({ ...current, ...session })))
       .catch((error) => {
         if (controller.signal.aborted) {
           return;
@@ -63,7 +56,6 @@ export function useGitHub(roomID: string, controlOrigin = window.location.origin
 
         setState((current) => ({
           ...current,
-          loading: false,
           error: errorMessage(error),
         }));
       });
@@ -104,15 +96,8 @@ export function useGitHub(roomID: string, controlOrigin = window.location.origin
         }
 
         const result = z
-          .object({
-            pullRequest: z.object({ url: z.string() }).optional(),
-            error: z.string().optional(),
-          })
+          .object({ pullRequest: z.object({ url: z.string() }) })
           .parse(await response.json());
-
-        if (!result.pullRequest) {
-          throw new Error(textOrFallback(result.error, "Pull request creation failed"));
-        }
 
         setState((current) => ({ ...current, creating: false }));
         creatingRef.current = false;
