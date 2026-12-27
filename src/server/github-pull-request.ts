@@ -1,4 +1,6 @@
 import { textOrFallback } from "../shared/text-fallback";
+import { githubHeaders } from "./github-auth";
+import { wait } from "./simulation-runner";
 import { z } from "zod";
 import { jsonValueSchema } from "../shared/json-value";
 import type { WorkspaceChange } from "../shared/workspace-change";
@@ -34,21 +36,8 @@ export interface ExistingPullRequest {
 interface DeploymentObservation {
   status: "waiting" | "building" | "ready" | "failed";
   environmentURL?: string;
-  environment?: string;
   deploymentID?: string;
   failure?: string;
-}
-
-interface RepositoryResponse {
-  name: string;
-  full_name: string;
-  permissions?: { push?: boolean };
-  parent?: { full_name: string };
-}
-
-interface GitCommitResponse {
-  sha: string;
-  tree: { sha: string };
 }
 
 const repositorySchema = z.object({
@@ -66,6 +55,10 @@ const treeSchema = z.object({
 });
 
 const commitSchema = shaSchema.extend({ tree: shaSchema });
+
+type RepositoryResponse = z.infer<typeof repositorySchema>;
+
+type GitCommitResponse = z.infer<typeof commitSchema>;
 
 const refSchema = z.object({ object: shaSchema });
 
@@ -207,7 +200,6 @@ export class GitHubPullRequestClient {
         return {
           status: "ready",
           environmentURL: latest.environment_url,
-          environment: deployment.environment,
           deploymentID: String(deployment.id),
         };
       }
@@ -215,7 +207,6 @@ export class GitHubPullRequestClient {
       if (latest.state === "failure" || latest.state === "error" || latest.state === "inactive") {
         return {
           status: "failed",
-          environment: deployment.environment,
           deploymentID: String(deployment.id),
           failure: textOrFallback(latest.description, `Deployment ${latest.state}`),
         };
@@ -223,7 +214,6 @@ export class GitHubPullRequestClient {
 
       return {
         status: "building",
-        environment: deployment.environment,
         deploymentID: String(deployment.id),
       };
     }
@@ -347,7 +337,17 @@ export class GitHubPullRequestClient {
           throw new Error(`Unsupported Git mode ${mode} for ${change.path}`);
         }
 
-        return mode ?? (change.executable ? "100755" : "100644");
+        // An explicit executable flag is a chmod the agent asked for; the base
+        // mode only applies when the change says nothing about permissions.
+        if (change.executable === true) {
+          return "100755";
+        }
+
+        if (change.executable === false) {
+          return "100644";
+        }
+
+        return mode ?? "100644";
       }),
     );
 
@@ -401,9 +401,7 @@ export class GitHubPullRequestClient {
       }
 
       // eslint-disable-next-line no-await-in-loop -- Delay the next replication poll until this attempt has completed.
-      await new Promise((resolve) => {
-        setTimeout(resolve, Math.min(250 * 2 ** attempt, 2_000));
-      });
+      await wait(Math.min(250 * 2 ** attempt, 2_000));
     }
 
     throw new Error(`GitHub fork did not make commit ${sha.slice(0, 12)} available in time`);
@@ -423,16 +421,9 @@ export class GitHubPullRequestClient {
     allowNotFound = false,
   ): Promise<T | undefined> {
     const headers = new Headers({
-      Accept: "application/vnd.github+json",
-      Authorization: `Bearer ${this.accessToken}`,
+      ...githubHeaders(this.accessToken),
       "Content-Type": "application/json",
-      "User-Agent": "relay-multiplayer-agent",
-      "X-GitHub-Api-Version": API_VERSION,
     });
-
-    for (const [name, value] of new Headers(init.headers)) {
-      headers.set(name, value);
-    }
 
     const response = await this.fetcher.call(globalThis, `https://api.github.com${path}`, {
       ...init,

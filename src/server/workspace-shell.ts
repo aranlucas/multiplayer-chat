@@ -1,7 +1,10 @@
 import { Bash, InMemoryFs } from "just-bash/browser";
-import { isSafeWorkspacePath, type WorkspaceChange } from "../shared/workspace-change";
+import {
+  isSafeWorkspacePath,
+  WORKSPACE_DIRECTORY,
+  type WorkspaceChange,
+} from "../shared/workspace-change";
 import type { RepositoryWorkspace } from "./workspace";
-import { WORKSPACE_DIRECTORY } from "./workspace-path";
 
 export interface ShellResult {
   stdout: string;

@@ -144,6 +144,18 @@ function RoomSession({
   const pendingPermission = state.permissions.find((permission) => permission.status === "pending");
   // The server decides what this connection may do; until it says so, offer nothing.
   const canManage = state.viewer?.canManage ?? false;
+
+  const briefProps = {
+    brief: state.brief,
+    decisions: state.decisions,
+    canEdit: canManage,
+    decisionForm,
+    onUpdate: actions.updateBrief,
+    onStartReview: actions.startBriefReview,
+    onReviewComment: actions.commentOnBrief,
+    onResolveReview: actions.resolveBriefReview,
+  };
+
   const canPrompt = state.viewer?.canPrompt ?? false;
 
   // Guests have no session, and only Relay's own origin can end one.
@@ -155,10 +167,6 @@ function RoomSession({
     signOut().catch((cause: unknown) => {
       setSignOutError(cause instanceof Error ? cause.message : "Unable to sign out");
     });
-  }
-
-  function reply(id: string, response: "once" | "reject") {
-    actions.reply(id, response);
   }
 
   // Nothing is pushed automatically: each push is this maintainer confirming the revision on screen.
@@ -194,6 +202,10 @@ function RoomSession({
       />
     );
   }
+
+  const errors = [
+    ...new Set([state.error, github.state.error, thread.error, signOutError].filter(Boolean)),
+  ];
 
   return (
     <div className="app-shell">
@@ -255,18 +267,11 @@ function RoomSession({
         ) : null}
         {mobileTab === "brief" ? (
           <ImplementationBrief
-            brief={state.brief}
-            decisions={state.decisions}
-            canEdit={canManage}
-            decisionForm={decisionForm}
+            {...briefProps}
             onSelectEvent={(id) => {
               selectSource(id);
               setMobileTab("transcript");
             }}
-            onUpdate={actions.updateBrief}
-            onStartReview={actions.startBriefReview}
-            onReviewComment={actions.commentOnBrief}
-            onResolveReview={actions.resolveBriefReview}
             mobile
           />
         ) : mobileTab === "people" ? (
@@ -280,9 +285,10 @@ function RoomSession({
             revealRequest={revealRequest}
             pendingPermission={pendingPermission}
             canApprove={canManage}
-            onReply={reply}
+            onReply={actions.reply}
             onQuestionReply={actions.answerQuestion}
             onQuestionCancel={actions.dismissQuestion}
+            questionResetSignal={state.questionReset}
           />
         )}
         {draftStorageFailed ? (
@@ -309,27 +315,22 @@ function RoomSession({
         permissions={state.permissions}
         events={state.events}
         canApprove={canManage}
-        onReply={reply}
-        brief={state.brief}
-        decisions={state.decisions}
-        decisionForm={decisionForm}
-        onSelectEvent={selectSource}
-        onUpdateBrief={actions.updateBrief}
-        onStartReview={actions.startBriefReview}
-        onReviewComment={actions.commentOnBrief}
-        onResolveReview={actions.resolveBriefReview}
+        onReply={actions.reply}
+        briefProps={{ ...briefProps, onSelectEvent: selectSource }}
       />
-      {state.error || github.state.error || thread.error || signOutError ? (
+      {errors.length > 0 || handoff.error ? (
         <div role="alert" className="error-toast">
-          {state.error ?? github.state.error ?? thread.error ?? signOutError}
-        </div>
-      ) : null}
-      {handoff.error ? (
-        <div role="alert" className="error-toast">
-          {handoff.error}{" "}
-          <button type="button" onClick={handoff.retry}>
-            Retry preview
-          </button>
+          {errors.map((message) => (
+            <div key={message}>{message}</div>
+          ))}
+          {handoff.error ? (
+            <div>
+              {handoff.error}{" "}
+              <button type="button" onClick={handoff.retry}>
+                Retry preview
+              </button>
+            </div>
+          ) : null}
         </div>
       ) : null}
       {transitioning ? (

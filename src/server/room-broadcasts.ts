@@ -1,10 +1,5 @@
 import type { RoomSocket } from "./agent-room-core";
-
-function delay(ms: number) {
-  return new Promise<void>((resolve) => {
-    setTimeout(resolve, ms);
-  });
-}
+import { wait } from "./simulation-runner";
 
 /** Keep each listener's messages ordered, including non-stream updates that arrive during a flush. */
 export class RoomBroadcasts {
@@ -39,12 +34,12 @@ export class RoomBroadcasts {
     try {
       // Group adjacent fragments before authorizing delivery. Never reuse a previous grant.
       if (streaming) {
-        await delay(250);
+        await wait(250);
       }
 
       const active = await authorize().catch(async () => {
         // One transient D1 error need not force a reconnect and full snapshot.
-        await delay(100);
+        await wait(100);
 
         return authorize();
       });

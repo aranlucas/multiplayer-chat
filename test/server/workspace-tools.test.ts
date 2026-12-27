@@ -21,7 +21,6 @@ beforeEach(() => {
     repository: "owner/repo",
     branch: "main",
     commitSHA: "base",
-    directory: "github://owner/repo@base",
   });
 });
 

@@ -2,6 +2,7 @@ import type { JsonRecord } from "@/shared/json-value";
 import { describe, expect, it } from "vitest";
 import { displayEvent } from "@/client/event-display";
 import type { TimelineEvent } from "@/shared/protocol";
+import { questionFormEvent } from "@test/client/fixtures/question-form";
 
 function rawToolEvent(tool: string, input: JsonRecord) {
   return {
@@ -55,6 +56,18 @@ describe("tool event display", () => {
       displayEvent(
         rawToolEvent("edit", {
           filePath: "src/index.ts",
+          oldString: "secret old content",
+          newString: "secret new content",
+        }),
+      ),
+    ).toMatchObject({ title: "edit", detail: "Editing src/index.ts" });
+  });
+
+  it("summarizes an edit that names its file with path instead of filePath", () => {
+    expect(
+      displayEvent(
+        rawToolEvent("edit", {
+          path: "src/index.ts",
           oldString: "secret old content",
           newString: "secret new content",
         }),
@@ -135,44 +148,7 @@ describe("tool event display", () => {
 
 describe("question form display", () => {
   it("turns the OpenCode question form into an interactive display model", () => {
-    const event = {
-      seq: 2,
-      id: "form-event",
-      kind: "opencode",
-      createdAt: 2,
-      payload: {
-        type: "raw",
-        event: {
-          type: "form.created",
-          data: {
-            form: {
-              id: "frm_1",
-              sessionID: "ses_1",
-              title: "Questions",
-              metadata: { kind: "question" },
-              fields: [
-                {
-                  key: "q0",
-                  title: "README updates",
-                  description: "What specific changes would you like made to the README?",
-                  type: "multiselect",
-                  options: [
-                    {
-                      value: "Add contributing guidelines",
-                      label: "Add contributing guidelines",
-                      description: "Add a CONTRIBUTING section",
-                    },
-                  ],
-                  custom: true,
-                },
-              ],
-            },
-          },
-        },
-      },
-    } satisfies TimelineEvent;
-
-    expect(displayEvent(event)).toMatchObject({
+    expect(displayEvent(questionFormEvent)).toMatchObject({
       type: "question",
       title: "OpenCode has a question",
       formID: "frm_1",
@@ -183,7 +159,7 @@ describe("question form display", () => {
           title: "README updates",
           type: "multiselect",
           custom: true,
-          options: [{ label: "Add contributing guidelines" }],
+          options: [{ label: "Document API/protocol" }],
         },
       ],
     });

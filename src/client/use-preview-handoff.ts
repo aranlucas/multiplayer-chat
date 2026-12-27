@@ -2,8 +2,7 @@ import { readSeen, seenStorageKey } from "./catch-up-session";
 import { startHandoff, type HandoffTarget } from "./preview-handoff";
 import { useEffect, useEffectEvent, useMemo, useState } from "react";
 import type { RoomRevision } from "../shared/protocol";
-import type { RoomIdentity } from "./use-room";
-import type { MobileTab } from "../shared/handoff";
+import type { HandoffParticipant as RoomIdentity, MobileTab } from "../shared/handoff";
 
 interface HandoffOptions {
   roomID: string;

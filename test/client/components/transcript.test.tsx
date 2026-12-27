@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { TimelineEvent } from "@/shared/protocol";
 import { Transcript } from "@/client/components/transcript";
+import { questionFormEvent } from "@test/client/fixtures/question-form";
 
 function toolEvent(
   tool: string,
@@ -68,42 +69,7 @@ describe("Bash tool card copy button", () => {
 
 describe("question card", () => {
   it("renders choices, multi-select controls, and a custom answer", () => {
-    const html = render({
-      seq: 2,
-      id: "question",
-      kind: "opencode",
-      createdAt: 2,
-      payload: {
-        type: "raw",
-        event: {
-          type: "form.created",
-          data: {
-            form: {
-              id: "frm_1",
-              sessionID: "ses_1",
-              title: "Questions",
-              metadata: { kind: "question" },
-              fields: [
-                {
-                  key: "q0",
-                  title: "README updates",
-                  description: "What specific changes would you like made to the README?",
-                  type: "multiselect",
-                  options: [
-                    {
-                      value: "Document API/protocol",
-                      label: "Document API/protocol",
-                      description: "Add WebSocket protocol details",
-                    },
-                  ],
-                  custom: true,
-                },
-              ],
-            },
-          },
-        },
-      },
-    });
+    const html = render(questionFormEvent);
 
     expect(html).toContain("OpenCode has a question");
     expect(html).toContain("README updates");

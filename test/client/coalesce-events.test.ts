@@ -20,18 +20,14 @@ function raw(seq: number, type: string, data: JsonRecord): TimelineEvent {
 }
 
 describe("coalesceTimelineEvents", () => {
-  it("streams one reasoning message instead of one event per delta", () => {
-    const identity = {
-      sessionID: "session",
-      assistantMessageID: "message",
-      ordinal: 0,
-    };
+  const part = { sessionID: "session", assistantMessageID: "message", ordinal: 0 };
 
+  it("streams one reasoning message instead of one event per delta", () => {
     const events = coalesceTimelineEvents([
-      raw(1, "session.reasoning.started", identity),
-      raw(2, "session.reasoning.delta", { ...identity, delta: "Inspecting " }),
+      raw(1, "session.reasoning.started", part),
+      raw(2, "session.reasoning.delta", { ...part, delta: "Inspecting " }),
       raw(3, "session.reasoning.delta", {
-        ...identity,
+        ...part,
         delta: "the repository.",
       }),
     ]);
@@ -43,16 +39,10 @@ describe("coalesceTimelineEvents", () => {
   });
 
   it("uses the authoritative completed text and removes boundary events", () => {
-    const identity = {
-      sessionID: "session",
-      assistantMessageID: "message",
-      ordinal: 0,
-    };
-
     const events = coalesceTimelineEvents([
-      raw(1, "session.text.started", identity),
-      raw(2, "session.text.delta", { ...identity, delta: "Partial" }),
-      raw(3, "session.text.ended", { ...identity, text: "Complete response." }),
+      raw(1, "session.text.started", part),
+      raw(2, "session.text.delta", { ...part, delta: "Partial" }),
+      raw(3, "session.text.ended", { ...part, text: "Complete response." }),
     ]);
 
     expect(events).toHaveLength(1);
@@ -66,19 +56,13 @@ describe("coalesceTimelineEvents", () => {
   });
 
   it("keeps a completed stream closed when later events are coalesced", () => {
-    const identity = {
-      sessionID: "session",
-      assistantMessageID: "message",
-      ordinal: 0,
-    };
-
     const completed = coalesceTimelineEvents([
       raw(1, "session.reasoning.delta", {
-        ...identity,
+        ...part,
         delta: "Finished thought.",
       }),
       raw(2, "session.reasoning.ended", {
-        ...identity,
+        ...part,
         text: "Finished thought.",
       }),
     ]);

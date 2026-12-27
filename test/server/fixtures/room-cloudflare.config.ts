@@ -4,7 +4,7 @@ export default defineConfig({
   worker: {
     name: "relay-room-regression",
     compatibilityDate: "2026-08-25",
-    compatibilityFlags: ["nodejs_compat"],
+    compatibilityFlags: ["nodejs_compat", "fetch_redirect_error"],
     entrypoint: "room-worker.ts",
     exports: { AgentRoom: exports.durableObject({ storage: "sqlite" }) },
     env: {

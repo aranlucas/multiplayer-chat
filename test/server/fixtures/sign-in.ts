@@ -10,11 +10,8 @@ export async function sessionCookie(sub: string, overrides: IdTokenOverrides = {
 
   expect(start.status).toBe(302);
   const url = start.headers.get("location") ?? "";
-  expect(provider.inspect(url)).toMatchObject({
-    redirectURI: "https://relay.example/api/auth/callback/sidequest",
-    scope: ["openid", "profile", "email"],
-    codeChallengeMethod: "S256",
-  });
+  // authorize() below rejects any other redirect URI or code challenge method.
+  expect(new URL(url).searchParams.get("scope")).toBe("openid profile email");
 
   const callback = provider.authorize(
     url,

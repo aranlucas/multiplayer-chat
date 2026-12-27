@@ -103,11 +103,6 @@ export function fakeGitHub({
   return { fetcher, requests };
 }
 
-function json(value: JsonValue, status = 200) {
-  return Promise.resolve(
-    new Response(JSON.stringify(value), {
-      status,
-      headers: { "Content-Type": "application/json" },
-    }),
-  );
+export function json(value: JsonValue, status = 200) {
+  return Promise.resolve(Response.json(value, { status }));
 }

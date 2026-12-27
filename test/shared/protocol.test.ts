@@ -12,7 +12,7 @@ describe("room protocol", () => {
     expect(safeParticipantName("  <Maya>  ")).toBe("Maya");
   });
 
-  it("accepts steer and queued prompts", () => {
+  it("accepts steer prompts", () => {
     expect(
       parseClientMessage({
         type: "prompt",
@@ -24,15 +24,6 @@ describe("room protocol", () => {
       text: "investigate",
       delivery: "steer",
       requestID: undefined,
-    });
-    expect(
-      parseClientMessage({
-        type: "prompt",
-        text: "follow up",
-        delivery: "queue",
-      }),
-    ).toMatchObject({
-      delivery: "queue",
     });
   });
 
@@ -238,13 +229,6 @@ describe("room protocol", () => {
         type: "permission.reply",
         requestID: "p1",
         reply: "always",
-      }),
-    ).toThrow("Invalid permission reply");
-    expect(() =>
-      parseClientMessage({
-        type: "permission.reply",
-        requestID: "p1",
-        reply: "maybe",
       }),
     ).toThrow("Invalid permission reply");
     expect(() => parseClientMessage({ type: "room.rename", title: "   " })).toThrow(

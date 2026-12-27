@@ -1,5 +1,7 @@
 import { safeReturnTo } from "./return-to";
+import { secretsEqual } from "./secret-compare";
 import { textOrFallback } from "../shared/text-fallback";
+import { base64url } from "jose";
 import { z } from "zod";
 
 export interface GitHubOAuthEnv {
@@ -8,33 +10,17 @@ export interface GitHubOAuthEnv {
   GITHUB_SESSION_SECRET?: string;
 }
 
-export interface GitHubSession {
-  sub: string;
-  accessToken: string;
-  refreshToken?: string;
-  expiresAt?: number;
-  refreshTokenExpiresAt?: number;
-  login: string;
-  avatarURL?: string;
-}
+export type GitHubSession = z.infer<typeof sessionSchema>;
 
 export interface GitHubSessionResult {
   session?: GitHubSession;
   setCookie?: string;
 }
 
-type TokenExchangeInput = {
-  clientID: string;
-  clientSecret: string;
-  code: string;
-  redirectURI: string;
-};
-
-type TokenRefreshInput = {
-  clientID: string;
-  clientSecret: string;
-  refreshToken: string;
-};
+type TokenRequestBody = { client_id: string; client_secret: string } & (
+  | { code: string; redirect_uri: string }
+  | { grant_type: "refresh_token"; refresh_token: string }
+);
 
 type GitHubProfile = { login: string; avatar_url?: string };
 
@@ -114,15 +100,15 @@ export async function completeGitHubAuthorization(
     JSON.parse(await unseal(sealedState, env.GITHUB_SESSION_SECRET)),
   );
 
-  if (expected.sub !== sub || !timingSafeEqual(state, expected.state)) {
+  if (expected.sub !== sub || !(await secretsEqual(state, expected.state))) {
     throw new Error("GitHub authorization state did not match");
   }
 
-  const token = await exchangeToken({
-    clientID: env.GITHUB_OAUTH_CLIENT_ID,
-    clientSecret: env.GITHUB_OAUTH_CLIENT_SECRET,
+  const token = await tokenRequest({
+    client_id: env.GITHUB_OAUTH_CLIENT_ID,
+    client_secret: env.GITHUB_OAUTH_CLIENT_SECRET,
     code,
-    redirectURI: `${url.origin}/api/auth/github/callback`,
+    redirect_uri: `${url.origin}/api/auth/github/callback`,
   });
 
   const profile = await githubProfile(token.access_token);
@@ -158,11 +144,7 @@ export async function readGitHubSession(
   env: GitHubOAuthEnv,
   sub: string,
 ): Promise<GitHubSessionResult> {
-  if (
-    !env.GITHUB_OAUTH_CLIENT_ID ||
-    !env.GITHUB_OAUTH_CLIENT_SECRET ||
-    !env.GITHUB_SESSION_SECRET
-  ) {
+  if (!githubOAuthConfigured(env)) {
     return {};
   }
 
@@ -187,10 +169,11 @@ export async function readGitHubSession(
         return {};
       }
 
-      const token = await refreshToken({
-        clientID: env.GITHUB_OAUTH_CLIENT_ID,
-        clientSecret: env.GITHUB_OAUTH_CLIENT_SECRET,
-        refreshToken: session.refreshToken,
+      const token = await tokenRequest({
+        client_id: env.GITHUB_OAUTH_CLIENT_ID,
+        client_secret: env.GITHUB_OAUTH_CLIENT_SECRET,
+        grant_type: "refresh_token",
+        refresh_token: session.refreshToken,
       });
 
       const now = Date.now();
@@ -220,7 +203,7 @@ export function clearGitHubSessionCookie(): string {
   return cookie(SESSION_COOKIE, "", { maxAge: 0 });
 }
 
-export function githubOAuthConfigured(env: GitHubOAuthEnv): boolean {
+export function githubOAuthConfigured(env: GitHubOAuthEnv): env is Required<GitHubOAuthEnv> {
   return Boolean(
     env.GITHUB_OAUTH_CLIENT_ID && env.GITHUB_OAUTH_CLIENT_SECRET && env.GITHUB_SESSION_SECRET,
   );
@@ -259,29 +242,7 @@ interface TokenResponse {
   error_description?: string;
 }
 
-async function exchangeToken(input: TokenExchangeInput) {
-  const result = await tokenRequest({
-    client_id: input.clientID,
-    client_secret: input.clientSecret,
-    code: input.code,
-    redirect_uri: input.redirectURI,
-  });
-
-  return result;
-}
-
-async function refreshToken(input: TokenRefreshInput) {
-  const result = await tokenRequest({
-    client_id: input.clientID,
-    client_secret: input.clientSecret,
-    grant_type: "refresh_token",
-    refresh_token: input.refreshToken,
-  });
-
-  return result;
-}
-
-async function tokenRequest(body: Record<string, string>): Promise<TokenResponse> {
+async function tokenRequest(body: TokenRequestBody): Promise<TokenResponse> {
   const response = await fetch("https://github.com/login/oauth/access_token", {
     method: "POST",
     headers: { Accept: "application/json", "Content-Type": "application/json" },
@@ -316,7 +277,7 @@ async function githubProfile(accessToken: string): Promise<GitHubProfile> {
   return { login: value.login, avatar_url: value.avatar_url };
 }
 
-function githubHeaders(accessToken: string) {
+export function githubHeaders(accessToken: string) {
   return {
     Accept: "application/vnd.github+json",
     Authorization: `Bearer ${accessToken}`,
@@ -358,11 +319,11 @@ async function seal(
   joined.set(iv);
   joined.set(ciphertext, iv.length);
 
-  return base64URL(joined);
+  return base64url.encode(joined);
 }
 
 async function unseal(value: string, secret: string): Promise<string> {
-  const bytes = fromBase64URL(value);
+  const bytes = base64url.decode(value);
 
   if (bytes.length < 29) {
     throw new Error("Invalid encrypted session");
@@ -381,25 +342,6 @@ async function encryptionKey(secret: string) {
   const digest = await crypto.subtle.digest("SHA-256", encoder.encode(secret));
 
   return crypto.subtle.importKey("raw", digest, "AES-GCM", false, ["encrypt", "decrypt"]);
-}
-
-function base64URL(bytes: Uint8Array): string {
-  let binary = "";
-
-  for (const byte of bytes) {
-    binary += String.fromCodePoint(byte);
-  }
-
-  return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
-}
-
-function fromBase64URL(value: string): Uint8Array {
-  const padded = value
-    .replaceAll("-", "+")
-    .replaceAll("_", "/")
-    .padEnd(Math.ceil(value.length / 4) * 4, "=");
-
-  return Uint8Array.from(atob(padded), (character) => character.codePointAt(0) ?? 0);
 }
 
 function parseCookies(header: string | null): Record<string, string> {
@@ -433,19 +375,4 @@ function redirect(location: URL, setCookie: string): Response {
     status: 302,
     headers: { Location: location.toString(), "Set-Cookie": setCookie },
   });
-}
-
-function timingSafeEqual(left: string, right: string): boolean {
-  if (left.length !== right.length) {
-    return false;
-  }
-
-  let mismatch = 0;
-
-  for (let index = 0; index < left.length; index += 1) {
-    // eslint-disable-next-line unicorn/prefer-code-point -- Compare every UTF-16 code unit, including surrogate pairs, without changing cookie equality semantics.
-    mismatch |= left.charCodeAt(index) ^ right.charCodeAt(index);
-  }
-
-  return mismatch === 0;
 }

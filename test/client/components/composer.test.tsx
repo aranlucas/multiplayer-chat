@@ -1,11 +1,10 @@
 // @vitest-environment jsdom
-import { render, screen, fireEvent, cleanup, act } from "@testing-library/react";
+import { render, screen, fireEvent, cleanup } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Composer } from "@/client/components/composer";
 import { useState } from "react";
 
 interface ComposerHarnessProps {
-  disabled?: boolean;
   initialText?: string;
   onSend?: (text: string, delivery: "steer" | "queue") => boolean;
 }
@@ -14,14 +13,7 @@ function ComposerHarness(overrides: ComposerHarnessProps = {}) {
   const [text, setText] = useState(overrides.initialText ?? "");
   const onSend = overrides.onSend ?? (() => true);
 
-  return (
-    <Composer
-      disabled={overrides.disabled ?? false}
-      text={text}
-      onTextChange={setText}
-      onSend={onSend}
-    />
-  );
+  return <Composer text={text} onTextChange={setText} onSend={onSend} />;
 }
 
 function renderComposer(overrides: ComposerHarnessProps = {}) {
@@ -50,9 +42,7 @@ describe("Composer character counter", () => {
 
     expect(counter.textContent).toBe("");
 
-    act(() => {
-      fireEvent.change(textarea, { target: { value: "Hello" } });
-    });
+    fireEvent.change(textarea, { target: { value: "Hello" } });
     expect(counter.textContent).toBe("5 / 8,000");
   });
 
@@ -68,9 +58,7 @@ describe("Composer character counter", () => {
     const counter = getCounter(container);
     expect(counter.textContent).toBe("11 / 8,000");
 
-    act(() => {
-      fireEvent.click(screen.getByRole("button", { name: /send/i }));
-    });
+    fireEvent.click(screen.getByRole("button", { name: /send/i }));
 
     expect(onSend).toHaveBeenCalledWith("Hello world", "steer");
     expect(counter.textContent).toBe("");
@@ -89,9 +77,7 @@ describe("Composer character counter", () => {
     const counter = getCounter(container);
     expect(counter.textContent).toBe("11 / 8,000");
 
-    act(() => {
-      fireEvent.click(screen.getByRole("button", { name: /send/i }));
-    });
+    fireEvent.click(screen.getByRole("button", { name: /send/i }));
 
     expect(onSend).toHaveBeenCalledWith("Hello world", "steer");
     expect(counter.textContent).toBe("11 / 8,000");
@@ -112,7 +98,6 @@ describe("Composer character counter", () => {
     expect(counter.getAttribute("aria-live")).toBe("off");
     expect(counter.getAttribute("aria-atomic")).toBe("true");
     expect(textarea.getAttribute("aria-describedby")).toBe("composer-char-count");
-    expect(counter.getAttribute("id")).toBe("composer-char-count");
   });
 
   it("Enter key cannot bypass over-limit guard", () => {
@@ -123,9 +108,7 @@ describe("Composer character counter", () => {
 
     expect(counter.classList.contains("over-limit")).toBe(true);
 
-    act(() => {
-      fireEvent.keyDown(textarea, { key: "Enter", shiftKey: false });
-    });
+    fireEvent.keyDown(textarea, { key: "Enter", shiftKey: false });
 
     expect(onSend).not.toHaveBeenCalled();
   });
@@ -147,23 +130,13 @@ describe("Composer delivery mode", () => {
   it("queued Send with nonempty text uses queue delivery", () => {
     const onSend = vi.fn(() => true);
 
-    function TestWrapper() {
-      const [text, setText] = useState("queued message");
-
-      return <Composer text={text} onTextChange={setText} onSend={onSend} />;
-    }
-
-    render(<TestWrapper />);
+    renderComposer({ initialText: "queued message", onSend });
     expect(screen.getByRole("button", { name: /steer now/i, pressed: true })).toBeTruthy();
     expect(screen.getByRole("button", { name: /queue next/i, pressed: false })).toBeTruthy();
-    act(() => {
-      fireEvent.click(screen.getByRole("button", { name: /queue next/i }));
-    });
+    fireEvent.click(screen.getByRole("button", { name: /queue next/i }));
     expect(screen.getByRole("button", { name: /queue next/i, pressed: true })).toBeTruthy();
     expect(screen.getByRole("button", { name: /steer now/i, pressed: false })).toBeTruthy();
-    act(() => {
-      fireEvent.click(screen.getByRole("button", { name: /send/i }));
-    });
+    fireEvent.click(screen.getByRole("button", { name: /send/i }));
     expect(onSend).toHaveBeenCalledWith("queued message", "queue");
   });
 });

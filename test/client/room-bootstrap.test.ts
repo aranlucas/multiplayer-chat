@@ -19,27 +19,37 @@ beforeEach(() => {
 
 afterEach(() => vi.unstubAllGlobals());
 
-function enterHandoff(participant: typeof alice, draft: string) {
+const control = "https://relay.lucasarango.space";
+
+function enterHandoff(participant: typeof alice, draft: string, controlOrigin = control) {
   window.history.replaceState(
     null,
     "",
-    `/r/${roomID}?control=https%3A%2F%2Frelay.lucasarango.space#handoff=ticket`,
+    `/r/${roomID}?control=${encodeURIComponent(controlOrigin)}#handoff=ticket`,
   );
   vi.stubGlobal(
     "fetch",
-    vi.fn().mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          participant,
-          clientState: {
-            draft,
-            selectedID: "shared-event",
-            mobileTab: "brief",
-            seen: { seq: 4, at: 40 },
-          },
-        }),
-      ),
-    ),
+    vi.fn((input: RequestInfo | URL) => {
+      const url = String(input instanceof Request ? input.url : input);
+
+      if (url.endsWith("/__relay/ready")) {
+        return Promise.resolve(Response.json({ ready: true, controlPlaneOrigin: control }));
+      }
+
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            participant,
+            clientState: {
+              draft,
+              selectedID: "shared-event",
+              mobileTab: "brief",
+              seen: { seq: 4, at: 40 },
+            },
+          }),
+        ),
+      );
+    }),
   );
 
   return resolveRelayBootstrap();
@@ -63,6 +73,17 @@ it("persists transferred client state on the destination before a reload", async
     at: 40,
   });
   expect((await resolveRelayBootstrap()).identity).toEqual(alice);
+});
+
+it("refuses a control origin the room's readiness endpoint does not vouch for", async () => {
+  const result = await enterHandoff(alice, "Alice's draft", "https://evil.example");
+
+  const requested = vi
+    .mocked(fetch)
+    .mock.calls.map(([input]) => String(input instanceof Request ? input.url : input));
+
+  expect(result.controlOrigin).toBe(window.location.origin);
+  expect(requested.some((url) => url.includes("evil.example"))).toBe(false);
 });
 
 it("keeps each tab's participant when another tab redeems a handoff on the same origin", async () => {

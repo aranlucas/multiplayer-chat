@@ -44,7 +44,6 @@ const harness = (() => {
   const githubState: ReturnType<AppDependencies["useGitHub"]>["state"] = {
     configured: true,
     authenticated: true,
-    loading: false,
     creating: false,
     user: { login: "octocat" },
     error: undefined,
@@ -107,15 +106,17 @@ function unpublishedRoom(overrides: Partial<RoomInfo> = {}): RoomInfo {
 
 const composer = () => screen.getByRole("textbox", { name: "Ask or steer the agent" });
 
-function redeemDraft(draft: string) {
-  window.history.replaceState(null, "", "/r/room-1?control=https://control.example#handoff=ticket");
+function redeemDraft(draft: string, id = bootstrap.identity.id) {
+  window.history.replaceState(null, "", `/r/room-1?control=https://control.example#handoff=${id}`);
   vi.stubGlobal(
     "fetch",
-    vi
-      .fn()
-      .mockResolvedValue(
-        Response.json({ participant: bootstrap.identity, clientState: { draft } }),
+    vi.fn((url: string) =>
+      Promise.resolve(
+        url === "/__relay/ready"
+          ? Response.json({ ready: true, controlPlaneOrigin: bootstrap.controlOrigin })
+          : Response.json({ participant: { ...bootstrap.identity, id }, clientState: { draft } }),
       ),
+    ),
   );
 
   return resolveRelayBootstrap();
@@ -147,6 +148,7 @@ beforeEach(() => {
   harness.roomState.room = unpublishedRoom();
   harness.roomState.viewer = maintainerView;
   harness.roomState.rejection = undefined;
+  harness.roomState.error = undefined;
   harness.actions.prompt.mockReset().mockReturnValue(true);
   harness.github.connect.mockClear();
 });
@@ -234,6 +236,16 @@ describe("GitHub publication", () => {
   });
 });
 
+it("shows a GitHub error even when a prior room error has not cleared", () => {
+  harness.roomState.error = "Room save failed";
+  harness.github.state.error = "Publish failed";
+  renderApp();
+
+  const alert = screen.getByRole("alert");
+  expect(alert.textContent).toContain("Room save failed");
+  expect(alert.textContent).toContain("Publish failed");
+});
+
 describe("Unsent room drafts", () => {
   const key = draftStorageKey(bootstrap.controlOrigin, bootstrap.roomID, bootstrap.identity.id);
 
@@ -244,10 +256,7 @@ describe("Unsent room drafts", () => {
       await redeemDraft(draft);
       render(<App bootstrap={await resolveRelayBootstrap()} dependencies={dependencies} />);
 
-      expect(screen.getByRole("textbox", { name: "Ask or steer the agent" })).toHaveProperty(
-        "value",
-        draft,
-      );
+      expect(composer()).toHaveProperty("value", draft);
     },
   );
 
@@ -296,29 +305,12 @@ describe("Unsent room drafts", () => {
 
     async function handoff(id: string, draft: string) {
       sessionStorage.clear();
-      window.history.replaceState(
-        null,
-        "",
-        `/r/room-1?control=https://control.example#handoff=${id}`,
-      );
-      vi.stubGlobal(
-        "fetch",
-        vi.fn().mockResolvedValue(
-          Response.json({
-            participant: { ...bootstrap.identity, id },
-            clientState: { draft },
-          }),
-        ),
-      );
 
       const view = render(
-        <App bootstrap={await resolveRelayBootstrap()} dependencies={liveDependencies} />,
+        <App bootstrap={await redeemDraft(draft, id)} dependencies={liveDependencies} />,
       );
 
-      expect(screen.getByRole("textbox", { name: "Ask or steer the agent" })).toHaveProperty(
-        "value",
-        draft,
-      );
+      expect(composer()).toHaveProperty("value", draft);
       view.unmount();
       // Each tab has its own session storage but shares the local name lookup.
       const tab = Object.entries<string>(sessionStorage);
@@ -359,10 +351,7 @@ describe("Unsent room drafts", () => {
         });
         expect(screen.getAllByText("Shared prompt").length).toBeGreaterThan(0);
         expect(connections).toEqual([id, id]);
-        expect(screen.getByRole("textbox", { name: "Ask or steer the agent" })).toHaveProperty(
-          "value",
-          draft,
-        );
+        expect(composer()).toHaveProperty("value", draft);
         reloaded.unmount();
       };
     }
@@ -376,15 +365,12 @@ describe("Unsent room drafts", () => {
 
   it("restores typed text after remount and clears storage after an accepted send", () => {
     const first = renderApp();
-    fireEvent.change(screen.getByRole("textbox", { name: "Ask or steer the agent" }), {
+    fireEvent.change(composer(), {
       target: { value: "Synthetic unsent draft" },
     });
     first.unmount();
     renderApp();
-    expect(screen.getByRole("textbox", { name: "Ask or steer the agent" })).toHaveProperty(
-      "value",
-      "Synthetic unsent draft",
-    );
+    expect(composer()).toHaveProperty("value", "Synthetic unsent draft");
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     expect(harness.actions.prompt).toHaveBeenCalledWith("Synthetic unsent draft", "steer");
     expect(sessionStorage.getItem(key)).toBeNull();
@@ -393,7 +379,7 @@ describe("Unsent room drafts", () => {
   it("retains the draft when the room rejects a send", () => {
     harness.actions.prompt.mockReturnValue(false);
     renderApp();
-    fireEvent.change(screen.getByRole("textbox", { name: "Ask or steer the agent" }), {
+    fireEvent.change(composer(), {
       target: { value: "Keep on rejected send" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
@@ -409,10 +395,7 @@ describe("Unsent room drafts", () => {
       { ...bootstrap, identity: { ...bootstrap.identity, id: "person-2" } },
     ]) {
       const view = render(<App bootstrap={other} dependencies={dependencies} />);
-      expect(screen.getByRole("textbox", { name: "Ask or steer the agent" })).toHaveProperty(
-        "value",
-        "",
-      );
+      expect(composer()).toHaveProperty("value", "");
       view.unmount();
     }
 
@@ -422,13 +405,10 @@ describe("Unsent room drafts", () => {
   it("keeps typing in memory and explains recovery when draft storage fails", () => {
     failDraftWrites();
     renderApp();
-    fireEvent.change(screen.getByRole("textbox", { name: "Ask or steer the agent" }), {
+    fireEvent.change(composer(), {
       target: { value: "Still typing" },
     });
-    expect(screen.getByRole("textbox", { name: "Ask or steer the agent" })).toHaveProperty(
-      "value",
-      "Still typing",
-    );
+    expect(composer()).toHaveProperty("value", "Still typing");
     expect(screen.getByRole("status").textContent).toContain("copy it before reloading");
   });
 });

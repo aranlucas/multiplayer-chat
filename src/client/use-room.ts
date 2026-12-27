@@ -3,11 +3,6 @@ import {
   type HandoffParticipant as RoomIdentity,
 } from "../shared/handoff";
 
-export {
-  handoffParticipantSchema as roomIdentitySchema,
-  type HandoffParticipant as RoomIdentity,
-} from "../shared/handoff";
-
 import { textOrFallback } from "../shared/text-fallback";
 import { subscribeToRoom, type RoomRejection } from "./room-connection";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -50,6 +45,7 @@ export interface RoomState {
   /** This connection's snapshot arrived. An open socket alone still shows the previous state. */
   synced: boolean;
   error?: string;
+  questionReset?: number;
 }
 
 const initialState: RoomState = {
@@ -200,8 +196,17 @@ export function useRoom(
         };
       }
 
+      if (message.type === "ack") {
+        // The room confirmed a later action, so an earlier error is stale.
+        return current.error === undefined ? current : { ...current, error: undefined };
+      }
+
       if (message.type === "error") {
-        return { ...current, error: message.message };
+        return {
+          ...current,
+          error: message.message,
+          questionReset: (current.questionReset ?? 0) + 1,
+        };
       }
 
       return current;
@@ -226,7 +231,12 @@ export function useRoom(
           setState((current) =>
             connection === "connected"
               ? { ...current, connection, synced: false, error: undefined }
-              : { ...current, connection, synced: false },
+              : {
+                  ...current,
+                  connection,
+                  synced: false,
+                  questionReset: (current.questionReset ?? 0) + 1,
+                },
           ),
         onMessage: (message) => {
           if (!saves.answered(message)) {
@@ -234,7 +244,11 @@ export function useRoom(
           }
         },
         onInvalidMessage: () =>
-          setState((current) => ({ ...current, error: "Received an unreadable room event" })),
+          setState((current) => ({
+            ...current,
+            error: "Received an unreadable room event",
+            questionReset: (current.questionReset ?? 0) + 1,
+          })),
         onRejected: (reason, message) =>
           setState((current) => ({
             ...current,

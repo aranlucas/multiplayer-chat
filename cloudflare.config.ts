@@ -41,7 +41,7 @@ const productionConfig = defineConfig({
     },
     name: workerName,
     compatibilityDate: "2026-08-25",
-    compatibilityFlags: ["nodejs_compat", "global_fetch_strictly_public"],
+    compatibilityFlags: ["nodejs_compat", "global_fetch_strictly_public", "fetch_redirect_error"],
     entrypoint: "src/worker.ts",
     observability: {
       enabled: true,

@@ -90,8 +90,6 @@ export function migrateRoomSchema(sql: RoomSql) {
         actor_json TEXT NOT NULL,
         created_at INTEGER NOT NULL
       );
-      CREATE INDEX IF NOT EXISTS relay_events_created_idx ON relay_events(created_at);
-      CREATE INDEX IF NOT EXISTS relay_handoffs_expiry_idx ON relay_handoffs(expires_at);
       CREATE INDEX IF NOT EXISTS relay_decisions_created_idx ON relay_decisions(created_at);
       CREATE INDEX IF NOT EXISTS relay_brief_review_comments_created_idx ON relay_brief_review_comments(created_at);
     `);

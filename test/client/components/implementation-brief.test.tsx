@@ -1,20 +1,8 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { ImplementationBrief as Brief } from "@/shared/protocol";
-import type { DecisionForm } from "@/client/use-decision-form";
+import { decisionForm } from "@test/client/fixtures/decision-form";
 import { ImplementationBrief } from "@/client/components/implementation-brief";
-
-const decisionForm: DecisionForm = {
-  open: false,
-  text: "",
-  rationale: "",
-  saving: false,
-  linked: false,
-  start: () => {},
-  cancel: () => {},
-  write: () => {},
-  save: () => {},
-};
 
 const reviewer = {
   id: "reviewer-1",

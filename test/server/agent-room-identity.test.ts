@@ -1,18 +1,9 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { roomContext, TestRoom } from "@test/server/fixtures/room";
-
-const databases: ReturnType<typeof roomContext>["database"][] = [];
-
-afterEach(() => {
-  for (const database of databases.splice(0)) {
-    database.close();
-  }
-});
 
 function wokenRoom(name: string | undefined, storedID = name ?? "stored-room") {
   const fixture = roomContext(name);
   fixture.context.id.name = name;
-  databases.push(fixture.database);
   const room = new TestRoom(fixture.context);
   room.seed(storedID);
   room.revision({

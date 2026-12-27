@@ -1,12 +1,11 @@
 import { z } from "zod";
-import { parseJsonRecord, type JsonRecord, type JsonValue } from "@/shared/json-value";
+import { parseJsonRecord, type JsonRecord } from "@/shared/json-value";
 import { describe, expect, it, vi } from "vitest";
 import { GitHubPullRequestClient, type ExistingPullRequest } from "@/server/github-pull-request";
-import { BASE_COMMIT, fakeGitHub } from "@test/server/fixtures/github-api";
+import { BASE_COMMIT, fakeGitHub, json } from "@test/server/fixtures/github-api";
 
 interface RecordedRequest {
   url: string;
-  method?: string;
   body?: JsonRecord;
 }
 
@@ -115,98 +114,40 @@ describe("GitHubPullRequestClient", () => {
     ).toMatchObject([{ path: "src/index.ts", mode: "100755" }]);
   });
 
+  it.each([
+    ["100644", true, "100755"],
+    ["100755", false, "100644"],
+  ] as const)(
+    "lets an explicit executable flag override the base mode %s",
+    async (baseMode, executable, expected) => {
+      const { fetcher, requests } = fakeGitHub({ baseMode });
+      await new GitHubPullRequestClient("token", fetcher).publish({
+        ...laterRevision,
+        changes: [{ path: "src/index.ts", content: "pink", executable }],
+      });
+      expect(
+        requests.find((request) => request.url.endsWith("/git/trees"))?.body?.tree,
+      ).toMatchObject([{ path: "src/index.ts", mode: expected }]);
+    },
+  );
+
   it("does not call GitHub when the room has no changes", async () => {
     const fetcher = vi.fn<typeof fetch>();
     await expect(
-      new GitHubPullRequestClient("token", fetcher).publish({
-        login: "owner",
-        roomID: "room",
-        repository: "owner/repo",
-        baseBranch: "main",
-        baseCommitSHA: "a".repeat(40),
-        changes: [],
-        title: "No changes",
-        body: "",
-      }),
+      new GitHubPullRequestClient("token", fetcher).publish({ ...laterRevision, changes: [] }),
     ).rejects.toThrow("no shared workspace changes");
     expect(fetcher).not.toHaveBeenCalled();
   });
 
   it("publishes later revisions to the same pull request branch", async () => {
-    const requests: Array<RecordedRequest> = [];
-
-    const fetcher = vi.fn<typeof fetch>((input, init) => {
-      const url = input instanceof Request ? input.url : String(input);
-      requests.push({
-        url,
-        method: init?.method,
-        body: init?.body ? parseJsonRecord(JSON.parse(z.string().parse(init.body))) : undefined,
-      });
-
-      if (url.endsWith("/repos/owner/repo")) {
-        return json({
-          full_name: "owner/repo",
-          name: "repo",
-          permissions: { push: true },
-        });
-      }
-
-      if (url.endsWith("/git/commits/" + "a".repeat(40))) {
-        return json({ sha: "a".repeat(40), tree: { sha: "base-tree" } });
-      }
-
-      if (url.endsWith("/repos/owner/repo/pulls/42")) {
-        return json({ number: 42, state: "open" });
-      }
-
-      if (url.includes("/git/ref/heads/relay/existing")) {
-        return json({ object: { sha: "old-head" } });
-      }
-
-      if (url.endsWith("/git/trees/base-tree?recursive=1")) {
-        return json({
-          truncated: false,
-          tree: [{ path: "scripts/build.sh", mode: "100755", sha: "script" }],
-        });
-      }
-
-      if (url.endsWith("/git/blobs")) {
-        return json({ sha: "blob" }, 201);
-      }
-
-      if (url.endsWith("/git/trees")) {
-        return json({ sha: "tree" }, 201);
-      }
-
-      if (url.endsWith("/git/commits")) {
-        return json({ sha: "new-head" }, 201);
-      }
-
-      if (url.includes("/git/refs/heads/relay/existing")) {
-        return json({}, 200);
-      }
-
-      return json({ message: "not found" }, 404);
+    const { fetcher, requests } = fakeGitHub({
+      savedPullState: "open",
+      savedBranchHead: "old-head",
     });
 
     const result = await new GitHubPullRequestClient("token", fetcher).publish(
-      {
-        login: "owner",
-        roomID: "room",
-        repository: "owner/repo",
-        baseBranch: "main",
-        baseCommitSHA: "a".repeat(40),
-        changes: [{ path: "src/index.ts", content: "pink" }],
-        title: "Pink",
-        body: "",
-      },
-      {
-        number: 42,
-        url: "https://github.com/owner/repo/pull/42",
-        branch: "relay/existing",
-        writeRepository: "owner/repo",
-        headSHA: "old-head",
-      },
+      laterRevision,
+      savedPullRequest,
     );
 
     expect(result).toMatchObject({
@@ -214,7 +155,11 @@ describe("GitHubPullRequestClient", () => {
       branch: "relay/existing",
       commitSHA: "new-head",
     });
+    expect(
+      requests.some((request) => request.url.endsWith("/git/trees/base-tree?recursive=1")),
+    ).toBe(true);
     expect(requests.some((request) => request.url.endsWith("/pulls"))).toBe(false);
+    expect(requests.some((request) => request.url.endsWith("/git/refs"))).toBe(false);
     expect(requests.find((request) => request.method === "PATCH")?.body).toEqual({
       sha: "new-head",
       force: false,
@@ -296,20 +241,10 @@ describe("GitHubPullRequestClient", () => {
     ).resolves.toEqual({
       status: "ready",
       environmentURL: "https://pink.example.test",
-      environment: "preview",
       deploymentID: "7",
     });
   });
 });
-
-function json(value: JsonValue, status = 200) {
-  return Promise.resolve(
-    new Response(JSON.stringify(value), {
-      status,
-      headers: { "Content-Type": "application/json" },
-    }),
-  );
-}
 
 const laterRevision = {
   login: "owner",

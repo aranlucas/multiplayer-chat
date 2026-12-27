@@ -45,7 +45,6 @@ export type DisplayEvent =
       status: "pending" | "answered" | "cancelled";
       answer?: Record<string, string | string[]>;
     }
-  | { type: "diff"; title: string; additions: number; deletions: number }
   | { type: "permission"; title: string; detail: string; status: string }
   | { type: "participant"; title: string; detail: string }
   | { type: "system"; title: string; detail: string };
@@ -54,6 +53,7 @@ const toolInputSchema = z
   .object({
     command: z.string().optional().catch(undefined),
     filePath: z.string().optional().catch(undefined),
+    path: z.string().optional().catch(undefined),
     replaceAll: z.boolean().optional().catch(undefined),
     questions: z
       .array(
@@ -98,10 +98,6 @@ const questionFormSchema = z.object({
 
 const questionAnswerValueSchema = z.union([z.string(), z.array(z.string())]);
 
-function asRecord(value: JsonValue | undefined): JsonRecord {
-  return jsonRecord(value);
-}
-
 function stringifyToolInput(value: JsonValue | undefined) {
   const text = z.string().safeParse(value);
 
@@ -113,11 +109,7 @@ function stringifyToolInput(value: JsonValue | undefined) {
     return "";
   }
 
-  try {
-    return JSON.stringify(value);
-  } catch {
-    return textValue(value);
-  }
+  return JSON.stringify(value);
 }
 
 function summarizeToolInput(tool: string, value: JsonValue | undefined) {
@@ -127,8 +119,10 @@ function summarizeToolInput(tool: string, value: JsonValue | undefined) {
     return `$ ${input.command}`;
   }
 
-  if (tool === "edit" && input.filePath !== undefined) {
-    return `Editing ${input.filePath}${input.replaceAll === true ? " (all matches)" : ""}`;
+  const editedPath = input.path ?? input.filePath;
+
+  if (tool === "edit" && editedPath !== undefined) {
+    return `Editing ${editedPath}${input.replaceAll === true ? " (all matches)" : ""}`;
   }
 
   if (tool === "question" && input.questions !== undefined) {
@@ -166,7 +160,7 @@ function textFromContent(value: JsonValue | undefined): string | undefined {
 
   return value
     .map((item) => {
-      const record = asRecord(item);
+      const record = jsonRecord(item);
 
       return record.type === "text"
         ? textValue(record.text ?? "")
@@ -241,18 +235,9 @@ export function displayEvent(event: TimelineEvent): DisplayEvent {
     };
   }
 
-  if (payload.type === "diff") {
-    return {
-      type: "diff",
-      title: textValue(payload.text ?? "Files changed"),
-      additions: Number(payload.additions ?? 0),
-      deletions: Number(payload.deletions ?? 0),
-    };
-  }
-
   if (payload.type === "raw") {
-    const raw = asRecord(payload.event);
-    const data = asRecord(raw.data);
+    const raw = jsonRecord(payload.event);
+    const data = jsonRecord(raw.data);
     const type = textValue(raw.type ?? "OpenCode event");
     const question = displayQuestion(type, data);
 
@@ -286,15 +271,6 @@ export function displayEvent(event: TimelineEvent): DisplayEvent {
         title: displayToolName(tool),
         detail: summarizeToolInput(tool, data.input),
         command: bashCommand(tool, data.input),
-        status: "running",
-      };
-    }
-
-    if (type === "session.tool.progress") {
-      return {
-        type: "tool",
-        title: textValue(data.tool ?? "tool call"),
-        detail: stringifyToolInput(data.metadata ?? data.state),
         status: "running",
       };
     }
@@ -358,7 +334,7 @@ function displayQuestion(type: string, data: JsonRecord): QuestionDisplay | unde
 
   const answer: Record<string, string | string[]> = {};
 
-  for (const [key, raw] of Object.entries(asRecord(data.answer))) {
+  for (const [key, raw] of Object.entries(jsonRecord(data.answer))) {
     const entry = questionAnswerValueSchema.safeParse(raw);
 
     if (entry.success) {

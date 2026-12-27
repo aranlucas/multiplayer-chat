@@ -22,8 +22,8 @@ list_sources() { (cd "${REPO:?}" && comm -23 <(git -c core.quotePath=false ls-fi
 sum_sources() { list_sources | grep -vxF '.claude/skills/verify' | (cd "${1:?}" && [ "$(readlink .claude/skills/verify)" = ../../.agents/skills/verify ] && tr '\n' '\0' | xargs -0 shasum 2> /dev/null); }
 unused_port() { node -e 'const s=require("net").createServer().listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})'; }
 run_portless() { clean_env "$COPY/node_modules/.bin/portless" "$@"; }
-run_vite() { clean_env node_modules/.bin/vite "$@" --config vite.e2e.config.ts --mode e2e; }
-serve_copy() { cd "$COPY" && run_portless run --no-worktree --name "$NAME" node_modules/.bin/vite preview --config vite.e2e.config.ts --mode e2e; }
+run_vite() { clean_env node_modules/.bin/vite "$@" --mode e2e; }
+serve_copy() { cd "$COPY" && run_portless run --no-worktree --name "$NAME" node_modules/.bin/vite preview --mode e2e; }
 start_server() {
   local app i; serve_copy >> "$EVIDENCE/app.log" 2>&1 & app=$!
   for i in $(seq 120); do remember_tree "$app" || return 1; sleep 0.5; clean_env curl -q -sf -m 10 -o /dev/null "$URL/api/health" && { remember_tree "$app" || return 1; run_portless list --json | jq -er '.routes[].port' >> "$RUN/ports"; return $?; }; kill -0 $app || return 1; done; return 1

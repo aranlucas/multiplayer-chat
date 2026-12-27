@@ -9,6 +9,16 @@ import { importedWorkspace } from "./fixtures/workspace";
 import { parseServerMessage, type ClientMessage, type ServerMessage } from "@/shared/protocol";
 
 describe("room Durable Object runtime", () => {
+  it("constructs requests with redirect:error under the pinned compatibility flags", () => {
+    // Regression: workerd rejects redirect:"error" at Request construction
+    // unless the fetch_redirect_error flag is enabled for the compat date.
+    const request = new Request("https://api.cloudflare.com/client/v4/accounts/acct", {
+      redirect: "error",
+    });
+
+    expect(request.redirect).toBe("error");
+  });
+
   const sockets: WebSocket[] = [];
 
   afterAll(() => {

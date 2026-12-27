@@ -20,5 +20,5 @@ export function replaceExact(
 
   return replaceAll
     ? content.split(oldString).join(newString)
-    : content.replace(oldString, newString);
+    : content.replace(oldString, () => newString);
 }

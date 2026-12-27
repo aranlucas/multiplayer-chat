@@ -1,14 +1,6 @@
 import { memo, type ReactNode } from "react";
 import { textOrFallback } from "../../shared/text-fallback";
-import {
-  Bot,
-  Check,
-  CircleEllipsis,
-  CircleHelp,
-  GitPullRequest,
-  Terminal,
-  UserRound,
-} from "lucide-react";
+import { Bot, Check, CircleEllipsis, CircleHelp, Terminal, UserRound } from "lucide-react";
 import type { TimelineEvent } from "../../shared/protocol";
 import { displayEvent, formatTime } from "../event-display";
 
@@ -63,8 +55,6 @@ const ActivityRow = memo(function ActivityRow({ event, selected, onSelect }: Act
           <UserRound size={15} />
         ) : display.type === "tool" ? (
           <Terminal size={15} />
-        ) : display.type === "diff" ? (
-          <GitPullRequest size={15} />
         ) : display.type === "question" ? (
           <CircleHelp size={15} />
         ) : display.type === "participant" ? (
@@ -83,11 +73,9 @@ const ActivityRow = memo(function ActivityRow({ event, selected, onSelect }: Act
         <span className="activity-summary">
           {display.type === "tool"
             ? textOrFallback(display.detail, display.title)
-            : display.type === "diff"
-              ? `${display.title}  +${display.additions} −${display.deletions}`
-              : "detail" in display
-                ? display.detail
-                : ""}
+            : "detail" in display
+              ? display.detail
+              : ""}
         </span>
       </span>
       {(display.type === "tool" && display.status === "completed") ||

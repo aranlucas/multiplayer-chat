@@ -31,12 +31,7 @@ import {
 import { textOrFallback } from "../shared/text-fallback";
 import { z } from "zod";
 import type { RoomStorage } from "./storage";
-import {
-  jsonRecord,
-  jsonRecordSchema,
-  type JsonRecord,
-  type JsonValue,
-} from "../shared/json-value";
+import { jsonRecord, jsonRecordSchema, type JsonRecord } from "../shared/json-value";
 import { textValue } from "../shared/text-value";
 import type { OpenCodeWorkerd } from "@opencode/sdk/workerd";
 import type { WorkspaceChange } from "../shared/workspace-change";
@@ -65,7 +60,8 @@ import {
   type ServerMessage,
   type TimelineEvent,
 } from "../shared/protocol";
-import { InactiveAgentTurnError, TurnCoordinator, type AgentTurn } from "./agent-turn";
+import { TurnCoordinator, type AgentTurn } from "./agent-turn";
+import { InactiveAgentTurnError } from "./inactive-agent-turn-error";
 import { sessionTitleFromEvent } from "./session-title";
 import {
   configuredOpenCodeModels,
@@ -190,11 +186,7 @@ const socketAttachmentSchema = z.object({
   sessionId: z.string().optional(),
 });
 
-interface SocketAttachment {
-  participant: Pick<Participant, "id" | "name" | "role" | "color">;
-  admitted: "sidequest";
-  sessionId?: string;
-}
+type SocketAttachment = z.infer<typeof socketAttachmentSchema>;
 
 function admittedSocket(socket: Pick<RoomSocket, "deserializeAttachment">) {
   const attachment = socketAttachmentSchema.safeParse(socket.deserializeAttachment());
@@ -482,13 +474,6 @@ export class AgentRoomCore {
       this.env,
     );
 
-    return this.publishWorkspace(input, sealedCredential);
-  }
-
-  private async publishWorkspace(
-    input: CreatePullRequestInput,
-    sealedCredential: string,
-  ): Promise<PullRequestResult> {
     const workspace = await this.workspace.pullRequestWorkspace();
 
     // Publish exactly what the maintainer confirmed, never edits that arrived afterwards.
@@ -657,11 +642,9 @@ export class AgentRoomCore {
       input.commitSHA ??
       `local-${workspaceRevision}-${crypto.randomUUID().replaceAll("-", "").slice(0, 12)}`;
 
-    this.ctx.storage.sql.exec(
-      "UPDATE relay_room SET workspace_revision = ?, published_workspace_revision = ? WHERE singleton = 1",
-      workspaceRevision,
-      workspaceRevision,
-    );
+    if (this.revisionForCommit(commitSHA)) {
+      throw new Error("This commit is already registered as a room revision");
+    }
 
     const revision = this.insertRevision({
       workspaceRevision,
@@ -670,6 +653,12 @@ export class AgentRoomCore {
       previewURL: validatePreviewURL(input.previewURL),
       provider: "local",
     });
+
+    this.ctx.storage.sql.exec(
+      "UPDATE relay_room SET workspace_revision = ?, published_workspace_revision = ? WHERE singleton = 1",
+      workspaceRevision,
+      workspaceRevision,
+    );
 
     const event = this.insertEvent({
       id: `deployment:${revision.id}:ready`,
@@ -894,31 +883,37 @@ export class AgentRoomCore {
       return;
     }
 
-    const session = await unsealGitHubCredential(credential, this.env);
+    try {
+      const session = await unsealGitHubCredential(credential, this.env);
 
-    const observation = await new GitHubPullRequestClient(session.accessToken).findDeployment(
-      room.repository,
-      room.pullRequestHeadSHA,
-    );
+      const observation = await new GitHubPullRequestClient(session.accessToken).findDeployment(
+        room.repository,
+        room.pullRequestHeadSHA,
+      );
 
-    if (observation.status === "ready" && observation.environmentURL) {
-      await verifyPreview(observation.environmentURL, room.pullRequestHeadSHA);
-    }
+      if (observation.status === "ready" && observation.environmentURL) {
+        await verifyPreview(observation.environmentURL, room.pullRequestHeadSHA);
+      }
 
-    if (pendingPreview(this.getRoomOrNull())?.id !== revision.id) {
-      return;
-    }
+      if (pendingPreview(this.getRoomOrNull())?.id !== revision.id) {
+        return;
+      }
 
-    await this.recordDeployment({
-      commitSHA: room.pullRequestHeadSHA,
-      status: observation.status,
-      previewURL: observation.environmentURL,
-      provider: "github",
-      deploymentID: observation.deploymentID,
-      failure: observation.failure,
-    });
+      await this.recordDeployment({
+        commitSHA: room.pullRequestHeadSHA,
+        status: observation.status,
+        previewURL: observation.environmentURL,
+        provider: "github",
+        deploymentID: observation.deploymentID,
+        failure: observation.failure,
+      });
 
-    if (observation.status === "waiting" || observation.status === "building") {
+      if (observation.status === "waiting" || observation.status === "building") {
+        await this.ctx.storage.setAlarm(nextPreviewAlarm(revision.createdAt));
+      }
+    } catch {
+      // A failed lookup must not strand the revision: the next alarm retries,
+      // and the timeout still marks it failed after 15 minutes.
       await this.ctx.storage.setAlarm(nextPreviewAlarm(revision.createdAt));
     }
   }
@@ -1173,6 +1168,10 @@ export class AgentRoomCore {
 
       try {
         info = await this.workspace.configure(message.repository, message.branch);
+      } catch (error) {
+        // The stored repository already changed; show everyone the real state.
+        this.broadcast({ type: "room", room: this.getRoom() });
+        throw error;
       } finally {
         this.repositoryConfiguration = false;
       }
@@ -1201,11 +1200,7 @@ export class AgentRoomCore {
         throw new Error("Only maintainers can rename the room");
       }
 
-      this.ctx.storage.sql.exec(
-        "UPDATE relay_room SET title = ?, title_auto = 0 WHERE singleton = 1",
-        message.title,
-      );
-      this.broadcast({ type: "room", room: this.getRoom() });
+      this.setRoomTitle(message.title);
       this.send(socket, { type: "ack", requestID: message.requestID });
 
       return;
@@ -1281,24 +1276,14 @@ export class AgentRoomCore {
         JSON.stringify(participant),
       );
 
-      const event = this.insertEvent({
-        id: crypto.randomUUID(),
-        kind: "system",
-        createdAt: now,
-        actor: participant,
-        payload: {
-          type: "brief_review",
-          action: "updated",
-          text:
-            previousStatus === "draft"
-              ? `${participant.name} updated the implementation brief`
-              : `${participant.name} updated the implementation brief and returned it to draft`,
-        },
+      this.recordPlanningEvent(socket, participant, message.requestID, now, {
+        type: "brief_review",
+        action: "updated",
+        text:
+          previousStatus === "draft"
+            ? `${participant.name} updated the implementation brief`
+            : `${participant.name} updated the implementation brief and returned it to draft`,
       });
-
-      this.broadcastPlanning();
-      this.broadcast({ type: "event", event });
-      this.send(socket, { type: "ack", requestID: message.requestID });
 
       return;
     }
@@ -1324,21 +1309,11 @@ export class AgentRoomCore {
         now,
       );
 
-      const event = this.insertEvent({
-        id: crypto.randomUUID(),
-        kind: "system",
-        createdAt: now,
-        actor: participant,
-        payload: {
-          type: "decision",
-          decisionID,
-          text: `${participant.name} recorded a decision: ${message.text}`,
-        },
+      this.recordPlanningEvent(socket, participant, message.requestID, now, {
+        type: "decision",
+        decisionID,
+        text: `${participant.name} recorded a decision: ${message.text}`,
       });
-
-      this.broadcastPlanning();
-      this.broadcast({ type: "event", event });
-      this.send(socket, { type: "ack", requestID: message.requestID });
 
       return;
     }
@@ -1365,21 +1340,11 @@ export class AgentRoomCore {
         JSON.stringify(participant),
       );
 
-      const event = this.insertEvent({
-        id: crypto.randomUUID(),
-        kind: "system",
-        createdAt: now,
-        actor: participant,
-        payload: {
-          type: "brief_review",
-          action: "started",
-          text: `${participant.name} requested review of the implementation brief`,
-        },
+      this.recordPlanningEvent(socket, participant, message.requestID, now, {
+        type: "brief_review",
+        action: "started",
+        text: `${participant.name} requested review of the implementation brief`,
       });
-
-      this.broadcastPlanning();
-      this.broadcast({ type: "event", event });
-      this.send(socket, { type: "ack", requestID: message.requestID });
 
       return;
     }
@@ -1394,21 +1359,11 @@ export class AgentRoomCore {
       const now = Date.now();
       this.insertBriefReviewComment(brief.review.round, message.text, participant, now);
 
-      const event = this.insertEvent({
-        id: crypto.randomUUID(),
-        kind: "system",
-        createdAt: now,
-        actor: participant,
-        payload: {
-          type: "brief_review",
-          action: "commented",
-          text: `${participant.name} left feedback on the implementation brief`,
-        },
+      this.recordPlanningEvent(socket, participant, message.requestID, now, {
+        type: "brief_review",
+        action: "commented",
+        text: `${participant.name} left feedback on the implementation brief`,
       });
-
-      this.broadcastPlanning();
-      this.broadcast({ type: "event", event });
-      this.send(socket, { type: "ack", requestID: message.requestID });
 
       return;
     }
@@ -1434,23 +1389,13 @@ export class AgentRoomCore {
       );
       const approved = message.outcome === "approved";
 
-      const event = this.insertEvent({
-        id: crypto.randomUUID(),
-        kind: "system",
-        createdAt: now,
-        actor: participant,
-        payload: {
-          type: "brief_review",
-          action: message.outcome,
-          text: approved
-            ? `${participant.name} approved the implementation brief`
-            : `${participant.name} requested changes to the implementation brief`,
-        },
+      this.recordPlanningEvent(socket, participant, message.requestID, now, {
+        type: "brief_review",
+        action: message.outcome,
+        text: approved
+          ? `${participant.name} approved the implementation brief`
+          : `${participant.name} requested changes to the implementation brief`,
       });
-
-      this.broadcastPlanning();
-      this.broadcast({ type: "event", event });
-      this.send(socket, { type: "ack", requestID: message.requestID });
 
       return;
     }
@@ -1462,10 +1407,6 @@ export class AgentRoomCore {
     }
 
     const promptPayload: JsonRecord = { text: message.text, delivery: message.delivery };
-
-    if (message.delivery === "queue") {
-      promptPayload.queueStatus = "pending";
-    }
 
     const event = this.insertEvent({
       id: crypto.randomUUID(),
@@ -1603,7 +1544,7 @@ export class AgentRoomCore {
     turn: AgentTurn,
   ): Promise<"succeeded" | "failed" | "interrupted"> {
     const room = this.getRoom();
-    const workspace = await this.workspace.nativeAgentWorkspace();
+    await this.workspace.ensureReady();
 
     if (!turn.isRunning()) {
       return "interrupted";
@@ -1620,7 +1561,6 @@ export class AgentRoomCore {
     try {
       result = await this.runner.turn(
         {
-          roomID: room.id,
           prompt,
           delivery,
           model: room.model,
@@ -1652,15 +1592,8 @@ export class AgentRoomCore {
         },
       );
     } catch (error) {
-      if (
-        turn.isCurrent() &&
-        checkpointedChanges &&
-        JSON.stringify(workspace.changes) !== JSON.stringify(checkpointedChanges)
-      ) {
+      if (turn.isCurrent() && checkpointedChanges) {
         this.workspace.syncNativeAgentChanges(checkpointedChanges);
-        this.ctx.storage.sql.exec(
-          "UPDATE relay_room SET workspace_revision = workspace_revision + 1 WHERE singleton = 1",
-        );
       }
 
       throw error;
@@ -1676,13 +1609,6 @@ export class AgentRoomCore {
       result.cursor ?? null,
     );
     this.workspace.syncNativeAgentChanges(result.changes);
-    const workspaceChanged = JSON.stringify(workspace.changes) !== JSON.stringify(result.changes);
-
-    if (workspaceChanged) {
-      this.ctx.storage.sql.exec(
-        "UPDATE relay_room SET workspace_revision = workspace_revision + 1 WHERE singleton = 1",
-      );
-    }
 
     return result.status;
   }
@@ -1715,7 +1641,7 @@ export class AgentRoomCore {
       return;
     }
 
-    const eventRecord = normalizeNativeEvent(unwrapNativeEvent(event.event));
+    const eventRecord = normalizeNativeEvent(event.event);
 
     const eventIdentity = z
       .object({
@@ -1724,7 +1650,7 @@ export class AgentRoomCore {
       })
       .parse(eventRecord);
 
-    const data = asRecord(eventRecord.data);
+    const data = jsonRecord(eventRecord.data);
     this.captureOpenCodePermission(eventRecord, data);
     this.captureSessionTitle(eventRecord);
 
@@ -1864,14 +1790,12 @@ export class AgentRoomCore {
     this.broadcast({ type: "permissions", permissions: this.getPermissions() });
   }
 
-  protected insertEvent(event: Omit<TimelineEvent, "seq">, ignoreDuplicate = true): TimelineEvent {
-    const insert = ignoreDuplicate ? "INSERT OR IGNORE" : "INSERT";
-
+  protected insertEvent(event: Omit<TimelineEvent, "seq">): TimelineEvent {
     const queueStatus =
       event.kind === "prompt" && event.payload.delivery === "queue" ? "pending" : null;
 
     this.ctx.storage.sql.exec(
-      `${insert} INTO relay_events (id, kind, created_at, actor_json, payload_json, queue_status) VALUES (?, ?, ?, ?, ?, ?)`,
+      `INSERT OR IGNORE INTO relay_events (id, kind, created_at, actor_json, payload_json, queue_status) VALUES (?, ?, ?, ?, ?, ?)`,
       event.id,
       event.kind,
       event.createdAt,
@@ -1914,17 +1838,14 @@ export class AgentRoomCore {
     };
   }
 
-  protected upsertParticipant(
-    participant: Pick<Participant, "id" | "name" | "role" | "color">,
-    lastSeen = Date.now(),
-  ) {
+  protected upsertParticipant(participant: Pick<Participant, "id" | "name" | "role" | "color">) {
     this.ctx.storage.sql.exec(
       "INSERT INTO relay_participants (id, name, role, color, last_seen) VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET name = excluded.name, role = excluded.role, color = excluded.color, last_seen = excluded.last_seen",
       participant.id,
       participant.name,
       participant.role,
       participant.color,
-      lastSeen,
+      Date.now(),
     );
   }
 
@@ -2139,11 +2060,10 @@ export class AgentRoomCore {
     this.broadcast({ type: "room", room: this.getRoom() });
   }
 
-  protected setRoomTitle(title: string, { auto = false } = {}) {
+  protected setRoomTitle(title: string) {
     this.ctx.storage.sql.exec(
-      "UPDATE relay_room SET title = ?, title_auto = ? WHERE singleton = 1",
+      "UPDATE relay_room SET title = ?, title_auto = 0 WHERE singleton = 1",
       title,
-      auto ? 1 : 0,
     );
     this.broadcast({ type: "room", room: this.getRoom() });
   }
@@ -2189,9 +2109,10 @@ export class AgentRoomCore {
   protected getBriefReviewComments(): BriefReviewComment[] {
     return this.ctx.storage.sql
       .exec<BriefReviewCommentRow>(
-        "SELECT * FROM relay_brief_review_comments ORDER BY created_at ASC LIMIT 100",
+        "SELECT * FROM relay_brief_review_comments ORDER BY created_at DESC, rowid DESC LIMIT 100",
       )
       .toArray()
+      .toReversed()
       .map((row) => ({
         id: row.id,
         round: row.review_round,
@@ -2279,6 +2200,27 @@ export class AgentRoomCore {
     this.broadcast({ type: "presence", participants: this.getParticipants(closing) });
   }
 
+  /** Stores a planning update as a system event, then broadcasts it and acknowledges the sender. */
+  private recordPlanningEvent(
+    socket: RoomSocket,
+    participant: SocketAttachment["participant"],
+    requestID: string | undefined,
+    createdAt: number,
+    payload: TimelineEvent["payload"],
+  ) {
+    const event = this.insertEvent({
+      id: crypto.randomUUID(),
+      kind: "system",
+      createdAt,
+      actor: participant,
+      payload,
+    });
+
+    this.broadcastPlanning();
+    this.broadcast({ type: "event", event });
+    this.send(socket, { type: "ack", requestID });
+  }
+
   protected broadcastPlanning() {
     this.broadcast({
       type: "planning",
@@ -2354,22 +2296,12 @@ async function sha256(value: string): Promise<string> {
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-function unwrapNativeEvent(value: JsonRecord): JsonRecord {
-  const nested = asRecord(value.event);
-
-  return z.string().safeParse(value.type).success || !Object.keys(nested).length ? value : nested;
-}
-
 function normalizeNativeEvent(value: JsonRecord): JsonRecord {
   const type = z.string().catch("").parse(value.type);
 
   return type.startsWith("session.next.")
     ? { ...value, type: type.replace("session.next.", "session.") }
     : value;
-}
-
-function asRecord(value: JsonValue | undefined): JsonRecord {
-  return jsonRecord(value);
 }
 
 function pullRequestEventText(

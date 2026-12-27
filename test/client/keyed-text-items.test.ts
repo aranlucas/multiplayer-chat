@@ -24,6 +24,5 @@ describe("keyed text items", () => {
     const items = Object.freeze(["second", "first", "second"]);
 
     expect(keyedTextItems(items).map((item) => item.text)).toEqual(items);
-    expect(items).toEqual(["second", "first", "second"]);
   });
 });

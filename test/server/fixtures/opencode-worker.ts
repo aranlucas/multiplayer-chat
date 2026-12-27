@@ -37,7 +37,6 @@ const gatewayConfiguration = openCodeConfiguration({
 const zeroRouterConfiguration = openCodeConfiguration({
   OPENCODE_PROVIDER: "zerorouter",
   OPENCODE_MODEL: "zerorouter/auto",
-  OPENCODE_MODEL_ALLOWLIST: "zerorouter/auto",
   ZEROROUTER_API_KEY: "zerorouter-test-key",
   CLOUDFLARE_ACCOUNT_ID: "0123456789abcdef0123456789abcdef",
 });
@@ -45,8 +44,6 @@ const zeroRouterConfiguration = openCodeConfiguration({
 interface TestEnv {
   HOSTS: DurableObjectNamespace<OpenCodeTestHost>;
 }
-
-let pluginSetups = 0;
 
 const blockedSessions = new Set<string>();
 
@@ -89,7 +86,6 @@ const plugin = Plugin.define({
       // Capture the fully constructed SDK request before any external inference.
       throw new Error("Gateway request captured by the regression test plugin");
     });
-    pluginSetups += 1;
   },
 });
 
@@ -180,7 +176,6 @@ export class OpenCodeTestHost extends DurableObject<TestEnv> {
         }
 
         return Response.json({
-          pluginLoaded: pluginSetups > 0,
           promptBlocked: blockedSessions.has(session.id),
         });
       }
