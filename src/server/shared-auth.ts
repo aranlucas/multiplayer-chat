@@ -183,6 +183,30 @@ function createSharedAuth(env: ConfiguredSharedAuthEnv) {
 
 // Check the actual provider Better Auth built, including its verification configuration.
 // Never let a failed discovery fall through to the plugin's unchecked retry path.
+const aliasEnvironments = new WeakMap<ConfiguredSharedAuthEnv, ConfiguredSharedAuthEnv>();
+
+function loginEnvironment(request: Request, env: ConfiguredSharedAuthEnv) {
+  const origin = new URL(request.url).origin;
+
+  if (
+    env.BETTER_AUTH_URL !== "https://relay-multiplayer-agent.aranlucas.workers.dev" ||
+    origin !== "https://relay.lucasarango.space"
+  ) {
+    return env;
+  }
+
+  const cached = aliasEnvironments.get(env);
+
+  if (cached) {
+    return cached;
+  }
+
+  const custom = { ...env, BETTER_AUTH_URL: origin };
+  aliasEnvironments.set(env, custom);
+
+  return custom;
+}
+
 async function pinnedAuth(env: ConfiguredSharedAuthEnv) {
   const auth = sharedAuth(env);
   const context = await auth.$context;
@@ -215,7 +239,7 @@ export async function beginSignIn(
   returnTo: string,
 ): Promise<Response> {
   const { headers, response } = await (
-    await pinnedAuth(env)
+    await pinnedAuth(loginEnvironment(request, env))
   ).api.signInSocial({
     body: { provider: SHARED_AUTH_PROVIDER, callbackURL: returnTo, disableRedirect: true },
     headers: request.headers,
@@ -240,7 +264,7 @@ export async function handleAuthRequest(
   request: Request,
   env: ConfiguredSharedAuthEnv,
 ): Promise<Response> {
-  return (await pinnedAuth(env)).handler(request);
+  return (await pinnedAuth(loginEnvironment(request, env))).handler(request);
 }
 
 /**
