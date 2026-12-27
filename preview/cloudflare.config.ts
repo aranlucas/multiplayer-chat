@@ -10,7 +10,7 @@ export default defineConfig({
       runWorkerFirst: ["/__relay/*"],
     },
     env: {
-      RELAY_CONTROL_ORIGIN: bindings.text("https://relay-multiplayer-agent.aranlucas.workers.dev"),
+      RELAY_CONTROL_ORIGIN: bindings.text("https://relay.lucasarango.space"),
       ASSETS: bindings.assets(),
     },
   },

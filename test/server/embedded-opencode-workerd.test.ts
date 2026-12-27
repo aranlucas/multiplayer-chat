@@ -45,7 +45,7 @@ describe("installed OpenCode Workerd SDK", () => {
 
   it("sends ZeroRouter requests and lists its auto model", async () => {
     expect(await run("/zerorouter")).toMatchObject({
-      url: "https://zerorouter.fly.dev/v1/chat/completions",
+      url: "https://router.lucasarango.space/v1/chat/completions",
       headers: {
         authorization: "Bearer zerorouter-test-key",
       },
