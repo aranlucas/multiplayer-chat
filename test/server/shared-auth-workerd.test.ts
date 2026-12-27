@@ -76,6 +76,39 @@ it("accepts an identity without email and uses a subject-specific placeholder", 
   ).toBe("noemail@users.sidequest.invalid");
 });
 
+it("binds sign-in to the registered browser origin even after a provider-host login", async () => {
+  const mock = createMockSharedAuth(MOCK_ISSUER, "RS256");
+
+  const spy = vi
+    .spyOn(globalThis, "fetch")
+    .mockImplementation((input, init) => mock.respond(new Request(input, init)));
+
+  const original = "https://relay-multiplayer-agent.aranlucas.workers.dev";
+
+  const settings = {
+    AUTH_DB: env.AUTH_DB,
+    AUTH_CLIENT_ID: "relay-test-client",
+    AUTH_CLIENT_SECRET: "synthetic",
+    BETTER_AUTH_URL: original,
+    BETTER_AUTH_SECRET: "synthetic-secret-for-test-only-123456789",
+  };
+
+  const redirect = async (host: string) => {
+    const response = await beginSignIn(new Request(host + "/api/auth/start"), settings, "/");
+
+    return new URL(response.headers.get("location") ?? "").searchParams.get("redirect_uri");
+  };
+
+  try {
+    expect(await redirect(original)).toBe(original + "/api/auth/callback/sidequest");
+    expect(await redirect("https://relay.lucasarango.space")).toBe(
+      "https://relay.lucasarango.space/api/auth/callback/sidequest",
+    );
+  } finally {
+    spy.mockRestore();
+  }
+});
+
 it("registers HTTPS web redirects away from loopback", () => {
   expect(
     validWebRedirect(
