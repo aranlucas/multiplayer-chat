@@ -93,7 +93,7 @@ it("build:preview produces v1 output marked as a native Preview and readable by 
   assert.equal(worker.name, "relay-multiplayer-agent");
   assert.deepEqual(worker.env.RELAY_CONTROL_ORIGIN, {
     type: "text",
-    value: "https://relay-multiplayer-agent.aranlucas.workers.dev",
+    value: "https://relay.lucasarango.space",
   });
   assert.equal("AGENT_ROOMS" in worker.env, false);
 

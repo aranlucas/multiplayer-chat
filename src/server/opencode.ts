@@ -140,7 +140,7 @@ export function openCodeConfiguration(
     providers[modelProvider] = {
       name: "ZeroRouter",
       package: "@opencode/ai/providers/openai-compatible",
-      settings: { apiKey: env.ZEROROUTER_API_KEY, baseURL: "https://zerorouter.fly.dev/v1" },
+      settings: { apiKey: env.ZEROROUTER_API_KEY, baseURL: "https://router.lucasarango.space/v1" },
       models: {
         auto: {
           name: ZEROROUTER_AUTO_MODEL_NAME,

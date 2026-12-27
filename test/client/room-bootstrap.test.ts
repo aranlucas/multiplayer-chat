@@ -23,7 +23,7 @@ function enterHandoff(participant: typeof alice, draft: string) {
   window.history.replaceState(
     null,
     "",
-    `/r/${roomID}?control=https%3A%2F%2Frelay-multiplayer-agent.aranlucas.workers.dev#handoff=ticket`,
+    `/r/${roomID}?control=https%3A%2F%2Frelay.lucasarango.space#handoff=ticket`,
   );
   vi.stubGlobal(
     "fetch",
@@ -189,11 +189,9 @@ describe("starting a thread", () => {
     vi.stubGlobal("fetch", fetcher);
     const navigate = vi.fn();
 
-    await createThread("https://relay-multiplayer-agent.aranlucas.workers.dev", navigate);
+    await createThread("https://relay.lucasarango.space", navigate);
 
-    expect(navigate).toHaveBeenCalledExactlyOnceWith(
-      "https://relay-multiplayer-agent.aranlucas.workers.dev/",
-    );
+    expect(navigate).toHaveBeenCalledExactlyOnceWith("https://relay.lucasarango.space/");
     expect(fetcher).not.toHaveBeenCalled();
   });
 });
