@@ -68,15 +68,34 @@ const initialState: RoomState = {
   synced: false,
 };
 
-function appendEvent(events: RoomEvent[], incoming: TimelineEvent) {
+function appendEvent(current: RoomState, incoming: TimelineEvent): RoomState {
+  const { events } = current;
   const existing = events.findIndex((event) => event.id === incoming.id);
+
+  // The snapshot queue can include prompts older than the loaded transcript.
+  let queue = current.queue;
+
+  if (incoming.kind === "prompt" && incoming.payload.delivery === "queue") {
+    if (incoming.payload.queueStatus === "consumed") {
+      queue = queue.filter((prompt) => prompt.eventID !== incoming.id);
+    } else if (incoming.payload.queueStatus === "pending") {
+      // Consumption is final, even if a pending event is replayed.
+      if (events[existing]?.payload.queueStatus === "consumed") {
+        return current;
+      }
+
+      if (!queue.some((prompt) => prompt.eventID === incoming.id)) {
+        queue = [...queue, ...queuedPrompts([incoming])];
+      }
+    }
+  }
 
   const next =
     existing < 0
       ? [...events, incoming]
       : events.map((event, index) => (index === existing ? incoming : event));
 
-  return coalesceTimelineEvents(next);
+  return { ...current, events: coalesceTimelineEvents(next), queue };
 }
 
 export function getIdentity(roomID: string): RoomIdentity {
@@ -171,9 +190,7 @@ export function useRoom(
       }
 
       if (message.type === "event") {
-        const events = appendEvent(current.events, message.event);
-
-        return { ...current, events, queue: queuedPrompts(events) };
+        return appendEvent(current, message.event);
       }
 
       if (message.type === "presence") {

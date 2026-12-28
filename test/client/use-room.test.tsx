@@ -2,6 +2,7 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { useRoom } from "@/client/use-room";
+import { SNAPSHOT_EVENT_LIMIT, type ServerMessage, type TimelineEvent } from "@/shared/protocol";
 import { idleRoom } from "@test/client/fixtures/room";
 
 const identity = { id: "alice", name: "Alice", role: "maintainer" as const };
@@ -77,6 +78,16 @@ it("ignores late events from the previous room and cancels pending reconnects on
   expect(sockets).toHaveLength(2);
 });
 
+function snapshotEvents(firstSeq: number): TimelineEvent[] {
+  return Array.from({ length: SNAPSHOT_EVENT_LIMIT }, (_, index) => ({
+    seq: firstSeq + index,
+    id: `event-${firstSeq + index}`,
+    kind: "system",
+    createdAt: 1,
+    payload: { type: "note" },
+  }));
+}
+
 it("is in sync only once the connection's own snapshot arrives, and knows if history was cut", () => {
   vi.useFakeTimers();
   vi.stubGlobal("WebSocket", RoomSocket);
@@ -87,14 +98,6 @@ it("is in sync only once the connection's own snapshot arrives, and knows if his
       socket.dispatchEvent(new Event("open"));
     });
     expect(result.current.state).toMatchObject({ connection: "connected", synced: false });
-
-    const events = Array.from({ length: 500 }, (_, index) => ({
-      seq: firstSeq + index,
-      id: `event-${firstSeq + index}`,
-      kind: "system",
-      createdAt: 1,
-      payload: { type: "note" },
-    }));
 
     const { models, participants, permissions, queue, brief, decisions } = result.current.state;
 
@@ -108,7 +111,7 @@ it("is in sync only once the connection's own snapshot arrives, and knows if his
             room,
             models,
             participants,
-            events,
+            events: snapshotEvents(firstSeq),
             permissions,
             queue,
             brief,
@@ -161,4 +164,75 @@ it("clears an earlier room error on acknowledgement and treats repeated failures
     );
   });
   expect(result.current.state.error).toBeUndefined();
+});
+
+it("keeps pending prompts outside the snapshot history until each is consumed", () => {
+  vi.stubGlobal("WebSocket", RoomSocket);
+  const { result } = renderHook(() => useRoom("busy-room", identity));
+  const socket = sockets[0];
+  const actor = { ...identity, color: "blue" };
+
+  const queue = ["first", "second"].map((eventID) => ({
+    eventID,
+    participant: actor,
+    text: eventID,
+    createdAt: 1,
+  }));
+
+  const { models, participants, permissions, brief, decisions } = result.current.state;
+
+  function receive(message: ServerMessage) {
+    act(() => {
+      socket.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(message) }));
+    });
+  }
+
+  function prompt(id: string, seq: number, queueStatus: "pending" | "consumed") {
+    receive({
+      type: "event",
+      event: {
+        id,
+        seq,
+        actor,
+        kind: "prompt",
+        createdAt: 1,
+        payload: { text: id, delivery: "queue", queueStatus },
+      },
+    });
+  }
+
+  const ids = () => result.current.state.queue.map((item) => item.eventID);
+  act(() => {
+    socket.dispatchEvent(new Event("open"));
+  });
+  receive({
+    type: "snapshot",
+    room: idleRoom({ id: "busy-room" }),
+    models,
+    participants,
+    events: snapshotEvents(3),
+    permissions,
+    queue,
+    brief,
+    decisions,
+  });
+  expect(ids()).toEqual(["first", "second"]);
+
+  receive({
+    type: "event",
+    event: { id: "note", seq: SNAPSHOT_EVENT_LIMIT + 3, kind: "system", createdAt: 2, payload: {} },
+  });
+  expect(ids()).toEqual(["first", "second"]);
+
+  prompt("third", SNAPSHOT_EVENT_LIMIT + 4, "pending");
+  prompt("third", SNAPSHOT_EVENT_LIMIT + 4, "pending");
+  expect(ids()).toEqual(["first", "second", "third"]);
+
+  prompt("first", 1, "consumed");
+  prompt("first", 1, "consumed");
+  prompt("first", 1, "pending");
+  expect(ids()).toEqual(["second", "third"]);
+  expect(
+    result.current.state.events.find((event) => event.id === "first")?.payload.queueStatus,
+  ).toBe("consumed");
 });
