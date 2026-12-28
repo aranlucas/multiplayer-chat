@@ -80,7 +80,7 @@ export function sharedAuth(env: ConfiguredSharedAuthEnv): SharedAuth {
   return auth;
 }
 
-const issuer = "https://auth.aranlucas.workers.dev/api/auth";
+const issuer = "https://auth.lucasarango.space/api/auth";
 
 function createSharedAuth(env: ConfiguredSharedAuthEnv) {
   const auth = betterAuth({

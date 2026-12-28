@@ -4,7 +4,7 @@ import { exportJWK, generateKeyPair, SignJWT, type CryptoKey, type JWK } from "j
  * A local stand-in for the shared auth's OIDC provider. It signs ID tokens with keys generated in
  * the test isolate; tests never reach the production auth.
  */
-export const MOCK_ISSUER = "https://auth.aranlucas.workers.dev/api/auth";
+export const MOCK_ISSUER = "https://auth.lucasarango.space/api/auth";
 
 // Match AUTH_CLIENT_ID and AUTH_CLIENT_SECRET in fixtures/room-cloudflare.config.ts.
 export const MOCK_CLIENT_ID = "relay-test-client";
