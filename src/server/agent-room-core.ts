@@ -357,7 +357,7 @@ export class AgentRoomCore {
     dependencies: RoomDependencies = {},
   ) {
     this.turns = new TurnCoordinator(ctx.storage.sql, () => {
-      this.broadcast({ type: "room", room: this.getRoom() });
+      this.broadcastRoom();
     });
     this.workspace = new RepositoryWorkspace(ctx.storage);
 
@@ -374,15 +374,10 @@ export class AgentRoomCore {
             throw new Error("Live OpenCode host is not configured");
           }
 
-          const opencode = await dependencies.createHost(shell, this.workspace);
+          return await dependencies.createHost(shell, this.workspace);
+        } finally {
           restoreRelayTables(ctx.storage.sql, hiddenRelayTables);
           migrateRoomSchema(ctx.storage.sql);
-
-          return opencode;
-        } catch (error) {
-          restoreRelayTables(ctx.storage.sql, hiddenRelayTables);
-          migrateRoomSchema(ctx.storage.sql);
-          throw error;
         }
       });
 
@@ -436,11 +431,11 @@ export class AgentRoomCore {
       this.ctx.waitUntil(
         this.workspace
           .ensureReady()
-          .then(() => this.broadcast({ type: "room", room: this.getRoom() }))
+          .then(() => this.broadcastRoom())
           .catch((error) => {
             // eslint-disable-next-line no-console -- Keep server diagnostics for the recoverable initialization failure.
             console.warn("Repository workspace initialization deferred", error);
-            this.broadcast({ type: "room", room: this.getRoom() });
+            this.broadcastRoom();
           }),
       );
     }
@@ -547,22 +542,15 @@ export class AgentRoomCore {
       provider: "github",
     });
 
-    const event = this.insertEvent({
-      id: crypto.randomUUID(),
-      kind: "system",
-      createdAt: Date.now(),
-      payload: {
-        type: "pull_request",
-        text: pullRequestEventText(input.login, revision.sequence, result, existing),
-        url: result.url,
-        branch: result.branch,
-        commitSHA: result.commitSHA,
-        revision: revision.sequence,
-      },
+    this.broadcastRoom();
+    this.recordEvent("system", {
+      type: "pull_request",
+      text: pullRequestEventText(input.login, revision.sequence, result, existing),
+      url: result.url,
+      branch: result.branch,
+      commitSHA: result.commitSHA,
+      revision: revision.sequence,
     });
-
-    this.broadcast({ type: "room", room: this.getRoom() });
-    this.broadcast({ type: "event", event });
     await this.ctx.storage.setAlarm(Date.now() + 2_000);
 
     return result;
@@ -598,11 +586,7 @@ export class AgentRoomCore {
       now,
       revision.id,
     );
-    const updated = this.revisionByID(revision.id);
-
-    if (!updated) {
-      throw new Error("Saved room revision is missing");
-    }
+    const updated = this.savedRevision(revision.id);
 
     if (input.status === "ready" || input.status === "failed") {
       releaseSettledGitHubCredential(this.ctx.storage.sql);
@@ -628,7 +612,7 @@ export class AgentRoomCore {
       this.broadcast({ type: "event", event });
     }
 
-    this.broadcast({ type: "room", room: this.getRoom() });
+    this.broadcastRoom();
 
     return updated;
   }
@@ -675,7 +659,7 @@ export class AgentRoomCore {
     });
 
     this.broadcast({ type: "event", event });
-    this.broadcast({ type: "room", room: this.getRoom() });
+    this.broadcastRoom();
 
     return revision;
   }
@@ -764,7 +748,7 @@ export class AgentRoomCore {
       now,
       tokenHash,
     );
-    this.broadcast({ type: "room", room: this.getRoom() });
+    this.broadcastRoom();
 
     return {
       participant: { ...stored.participant, role: participantRole(input.sub, this.env) },
@@ -791,13 +775,9 @@ export class AgentRoomCore {
       now,
       revision.id,
     );
-    const updated = this.revisionByID(revision.id);
+    const updated = this.savedRevision(revision.id);
 
-    if (!updated) {
-      throw new Error("Saved room revision is missing");
-    }
-
-    this.broadcast({ type: "room", room: this.getRoom() });
+    this.broadcastRoom();
 
     return updated;
   }
@@ -938,7 +918,7 @@ export class AgentRoomCore {
     }
 
     observation.state = state ?? undefined;
-    this.broadcast({ type: "room", room: this.getRoom() });
+    this.broadcastRoom();
   }
 
   // eslint-disable-next-line require-await, typescript/require-await -- Preserve the async API: validation and storage failures must reject the returned promise.
@@ -1120,9 +1100,7 @@ export class AgentRoomCore {
     }
 
     if (message.type === "permission.reply") {
-      if (participant.role !== "maintainer") {
-        throw new Error("Only maintainers can resolve side effects");
-      }
+      requireMaintainer(participant, "resolve side effects");
 
       await this.replyToPermission(message.requestID, message.reply, participant);
       this.send(socket, { type: "ack", requestID: message.requestID });
@@ -1150,9 +1128,7 @@ export class AgentRoomCore {
     }
 
     if (message.type === "room.configure") {
-      if (participant.role !== "maintainer") {
-        throw new Error("Only maintainers can change the repository");
-      }
+      requireMaintainer(participant, "change the repository");
 
       if (
         this.repositoryConfiguration ||
@@ -1170,35 +1146,29 @@ export class AgentRoomCore {
         info = await this.workspace.configure(message.repository, message.branch);
       } catch (error) {
         // The stored repository already changed; show everyone the real state.
-        this.broadcast({ type: "room", room: this.getRoom() });
+        this.broadcastRoom();
         throw error;
       } finally {
         this.repositoryConfiguration = false;
       }
 
-      const event = this.insertEvent({
-        id: crypto.randomUUID(),
-        kind: "system",
-        createdAt: Date.now(),
-        actor: participant,
-        payload: {
+      this.broadcastRoom();
+      this.recordEvent(
+        "system",
+        {
           type: "repository",
           text: `Workspace changed to ${info.repository}@${info.branch}`,
           commitSHA: info.commitSHA,
         },
-      });
-
-      this.broadcast({ type: "room", room: this.getRoom() });
-      this.broadcast({ type: "event", event });
+        participant,
+      );
       this.send(socket, { type: "ack", requestID: message.requestID });
 
       return;
     }
 
     if (message.type === "room.rename") {
-      if (participant.role !== "maintainer") {
-        throw new Error("Only maintainers can rename the room");
-      }
+      requireMaintainer(participant, "rename the room");
 
       this.setRoomTitle(message.title);
       this.send(socket, { type: "ack", requestID: message.requestID });
@@ -1207,9 +1177,7 @@ export class AgentRoomCore {
     }
 
     if (message.type === "room.model.configure") {
-      if (participant.role !== "maintainer") {
-        throw new Error("Only maintainers can change the model");
-      }
+      requireMaintainer(participant, "change the model");
 
       const room = this.getRoom();
 
@@ -1229,20 +1197,16 @@ export class AgentRoomCore {
         selected.id,
       );
 
-      const event = this.insertEvent({
-        id: crypto.randomUUID(),
-        kind: "system",
-        createdAt: Date.now(),
-        actor: participant,
-        payload: {
+      this.broadcastRoom();
+      this.recordEvent(
+        "system",
+        {
           type: "model",
           text: `OpenCode model changed to ${selected.name}`,
           model: selected.id,
         },
-      });
-
-      this.broadcast({ type: "room", room: this.getRoom() });
-      this.broadcast({ type: "event", event });
+        participant,
+      );
       this.send(socket, { type: "ack", requestID: message.requestID });
 
       return;
@@ -1261,9 +1225,7 @@ export class AgentRoomCore {
     }
 
     if (message.type === "brief.update") {
-      if (participant.role !== "maintainer") {
-        throw new Error("Only maintainers can edit the implementation brief");
-      }
+      requireMaintainer(participant, "edit the implementation brief");
 
       const previousStatus = this.getBrief().review.status;
       const now = Date.now();
@@ -1289,9 +1251,7 @@ export class AgentRoomCore {
     }
 
     if (message.type === "decision.create") {
-      if (participant.role !== "maintainer") {
-        throw new Error("Only maintainers can record decisions");
-      }
+      requireMaintainer(participant, "record decisions");
 
       if (message.sourceEventID && !this.hasEvent(message.sourceEventID)) {
         throw new Error("The linked timeline event no longer exists");
@@ -1406,35 +1366,22 @@ export class AgentRoomCore {
       throw new Error("Wait for repository configuration before sending a prompt");
     }
 
-    const promptPayload: JsonRecord = { text: message.text, delivery: message.delivery };
+    const event = this.recordEvent(
+      "prompt",
+      { text: message.text, delivery: message.delivery },
+      participant,
+    );
 
-    const event = this.insertEvent({
-      id: crypto.randomUUID(),
-      kind: "prompt",
-      createdAt: Date.now(),
-      actor: participant,
-      payload: promptPayload,
-    });
-
-    this.broadcast({ type: "event", event });
     this.send(socket, { type: "ack", requestID: message.requestID });
 
     const configurationError = liveOpenCodeConfigurationError(this.env);
 
     if (configurationError) {
       this.setRoomStatus("error");
-
-      const unavailable = this.insertEvent({
-        id: crypto.randomUUID(),
-        kind: "opencode",
-        createdAt: Date.now(),
-        payload: {
-          type: "text",
-          text: `Agent unavailable: ${configurationError}`,
-        },
+      this.recordEvent("opencode", {
+        type: "text",
+        text: `Agent unavailable: ${configurationError}`,
       });
-
-      this.broadcast({ type: "event", event: unavailable });
 
       return;
     }
@@ -1453,36 +1400,21 @@ export class AgentRoomCore {
         }
 
         const emitEvent = (payload: JsonRecord) => {
-          if (!turn.isRunning()) {
-            return;
+          if (turn.isRunning()) {
+            this.recordEvent("opencode", payload);
           }
-
-          const simulated = this.insertEvent({
-            id: crypto.randomUUID(),
-            kind: "opencode",
-            createdAt: Date.now(),
-            payload,
-          });
-
-          this.broadcast({ type: "event", event: simulated });
         };
 
-        await runSimulatedTurn({
-          prompt: message.text,
-          workspace: this.workspace,
-          emitEvent,
-        });
+        const runTurn = (prompt: string) =>
+          runSimulatedTurn({ prompt, workspace: this.workspace, emitEvent });
+
+        await runTurn(message.text);
         await drainSimulatedQueue({
           nextQueuedPrompt: () => (turn.isRunning() ? this.getQueue()[0] : undefined),
           consumeQueuedPrompt: (eventID) => {
             this.consumeQueuedPrompt(eventID);
           },
-          runTurn: (text) =>
-            runSimulatedTurn({
-              prompt: text,
-              workspace: this.workspace,
-              emitEvent,
-            }),
+          runTurn,
         });
         turn.complete("idle");
       } catch (error) {
@@ -1519,18 +1451,10 @@ export class AgentRoomCore {
       }
 
       turn.complete("error");
-
-      const failed = this.insertEvent({
-        id: crypto.randomUUID(),
-        kind: "system",
-        createdAt: Date.now(),
-        payload: {
-          type: "runner_error",
-          text: `Agent turn failed: ${error instanceof Error ? error.message : "Unknown runner error"}`,
-        },
+      this.recordEvent("system", {
+        type: "runner_error",
+        text: `Agent turn failed: ${error instanceof Error ? error.message : "Unknown runner error"}`,
       });
-
-      this.broadcast({ type: "event", event: failed });
       throw error;
     } finally {
       this.activeTurnInvocations -= 1;
@@ -1615,14 +1539,7 @@ export class AgentRoomCore {
 
   protected handleNativeRunnerEvent(event: NativeRunnerEvent) {
     if (event.type === "status") {
-      const status = this.insertEvent({
-        id: crypto.randomUUID(),
-        kind: "system",
-        createdAt: Date.now(),
-        payload: { type: "runner_status", text: event.message },
-      });
-
-      this.broadcast({ type: "event", event: status });
+      this.recordEvent("system", { type: "runner_status", text: event.message });
 
       return;
     }
@@ -1694,28 +1611,16 @@ export class AgentRoomCore {
 
     const room = this.getRoomOrNull();
 
-    if (!room?.titleAuto) {
-      return;
-    }
-
-    if (room.title === title) {
+    if (!room?.titleAuto || room.title === title) {
       return;
     }
 
     this.setRoomTitle(title);
-
-    const event = this.insertEvent({
-      id: crypto.randomUUID(),
-      kind: "system",
-      createdAt: Date.now(),
-      payload: {
-        type: "session_title",
-        text: `OpenCode titled the session “${title}”`,
-        title,
-      },
+    this.recordEvent("system", {
+      type: "session_title",
+      text: `OpenCode titled the session “${title}”`,
+      title,
     });
-
-    this.broadcast({ type: "event", event });
   }
 
   protected captureOpenCodePermission(event: JsonRecord, data: JsonRecord) {
@@ -1738,10 +1643,7 @@ export class AgentRoomCore {
         "pending",
         Date.now(),
       );
-      this.broadcast({
-        type: "permissions",
-        permissions: this.getPermissions(),
-      });
+      this.broadcastPermissions();
     }
 
     if (event.type === "permission.replied" && permission.requestID !== undefined) {
@@ -1750,10 +1652,7 @@ export class AgentRoomCore {
         data.reply === "reject" ? "denied" : "approved",
         permission.requestID,
       );
-      this.broadcast({
-        type: "permissions",
-        permissions: this.getPermissions(),
-      });
+      this.broadcastPermissions();
     }
   }
 
@@ -1778,16 +1677,31 @@ export class AgentRoomCore {
       requestID,
     );
 
+    this.recordEvent(
+      "permission",
+      { requestID, action: permission.action, status, reply },
+      participant,
+    );
+    this.broadcastPermissions();
+  }
+
+  /** Stores a new timeline event and broadcasts it. */
+  private recordEvent(
+    kind: TimelineEvent["kind"],
+    payload: JsonRecord,
+    actor?: SocketAttachment["participant"],
+  ): TimelineEvent {
     const event = this.insertEvent({
       id: crypto.randomUUID(),
-      kind: "permission",
+      kind,
       createdAt: Date.now(),
-      actor: participant,
-      payload: { requestID, action: permission.action, status, reply },
+      actor,
+      payload,
     });
 
     this.broadcast({ type: "event", event });
-    this.broadcast({ type: "permissions", permissions: this.getPermissions() });
+
+    return event;
   }
 
   protected insertEvent(event: Omit<TimelineEvent, "seq">): TimelineEvent {
@@ -1833,7 +1747,7 @@ export class AgentRoomCore {
       id: row.id,
       kind: row.kind,
       createdAt: row.created_at,
-      actor: row.actor_json ? actorSchema.parse(JSON.parse(row.actor_json)) : undefined,
+      actor: storedActor(row.actor_json),
       payload,
     };
   }
@@ -1939,6 +1853,11 @@ export class AgentRoomCore {
       now,
       now,
     );
+
+    return this.savedRevision(id);
+  }
+
+  private savedRevision(id: string): RoomRevision {
     const revision = this.revisionByID(id);
 
     if (!revision) {
@@ -1948,38 +1867,28 @@ export class AgentRoomCore {
     return revision;
   }
 
-  protected revisionByID(id: string): RoomRevision | undefined {
+  private findRevision(clause: string, ...bindings: string[]): RoomRevision | undefined {
     const row = this.ctx.storage.sql
-      .exec<RevisionRow>("SELECT * FROM relay_revisions WHERE id = ?", id)
+      .exec<RevisionRow>(`SELECT * FROM relay_revisions ${clause}`, ...bindings)
       .toArray()[0];
 
     return row ? this.rowToRevision(row) : undefined;
+  }
+
+  protected revisionByID(id: string): RoomRevision | undefined {
+    return this.findRevision("WHERE id = ?", id);
   }
 
   protected revisionForCommit(commitSHA: string): RoomRevision | undefined {
-    const row = this.ctx.storage.sql
-      .exec<RevisionRow>("SELECT * FROM relay_revisions WHERE commit_sha = ?", commitSHA)
-      .toArray()[0];
-
-    return row ? this.rowToRevision(row) : undefined;
+    return this.findRevision("WHERE commit_sha = ?", commitSHA);
   }
 
   protected latestRevision(): RoomRevision | undefined {
-    const row = this.ctx.storage.sql
-      .exec<RevisionRow>("SELECT * FROM relay_revisions ORDER BY sequence DESC LIMIT 1")
-      .toArray()[0];
-
-    return row ? this.rowToRevision(row) : undefined;
+    return this.findRevision("ORDER BY sequence DESC LIMIT 1");
   }
 
   protected activeRevision(): RoomRevision | undefined {
-    const row = this.ctx.storage.sql
-      .exec<RevisionRow>(
-        "SELECT * FROM relay_revisions WHERE activated_at IS NOT NULL ORDER BY activated_at DESC LIMIT 1",
-      )
-      .toArray()[0];
-
-    return row ? this.rowToRevision(row) : undefined;
+    return this.findRevision("WHERE activated_at IS NOT NULL ORDER BY activated_at DESC LIMIT 1");
   }
 
   protected rowToRevision(row: RevisionRow): RoomRevision {
@@ -2057,7 +1966,7 @@ export class AgentRoomCore {
 
   protected setRoomStatus(status: RoomInfo["agentStatus"]) {
     this.ctx.storage.sql.exec("UPDATE relay_room SET agent_status = ? WHERE singleton = 1", status);
-    this.broadcast({ type: "room", room: this.getRoom() });
+    this.broadcastRoom();
   }
 
   protected setRoomTitle(title: string) {
@@ -2065,7 +1974,7 @@ export class AgentRoomCore {
       "UPDATE relay_room SET title = ?, title_auto = 0 WHERE singleton = 1",
       title,
     );
-    this.broadcast({ type: "room", room: this.getRoom() });
+    this.broadcastRoom();
   }
 
   protected hasEvent(id: string): boolean {
@@ -2090,19 +1999,13 @@ export class AgentRoomCore {
         status: row.review_status,
         round: row.review_round,
         startedAt: row.review_started_at ?? undefined,
-        startedBy: row.review_started_by_json
-          ? actorSchema.parse(JSON.parse(row.review_started_by_json))
-          : undefined,
+        startedBy: storedActor(row.review_started_by_json),
         resolvedAt: row.review_resolved_at ?? undefined,
-        resolvedBy: row.review_resolved_by_json
-          ? actorSchema.parse(JSON.parse(row.review_resolved_by_json))
-          : undefined,
+        resolvedBy: storedActor(row.review_resolved_by_json),
       },
       reviewComments: this.getBriefReviewComments(),
       updatedAt: row.updated_at ?? undefined,
-      updatedBy: row.updated_by_json
-        ? actorSchema.parse(JSON.parse(row.updated_by_json))
-        : undefined,
+      updatedBy: storedActor(row.updated_by_json),
     };
   }
 
@@ -2156,15 +2059,13 @@ export class AgentRoomCore {
   }
 
   protected snapshot(viewer?: RoomViewer): RoomSnapshot {
-    const events = this.getEvents();
-
     return {
       type: "snapshot",
       viewer,
       room: this.getRoom(),
       models: this.configuredOpenCodeModels(),
       participants: this.getParticipants(),
-      events,
+      events: this.getEvents(),
       permissions: this.getPermissions(),
       queue: this.getQueue(),
       brief: this.getBrief(),
@@ -2221,6 +2122,14 @@ export class AgentRoomCore {
     this.send(socket, { type: "ack", requestID });
   }
 
+  private broadcastRoom() {
+    this.broadcast({ type: "room", room: this.getRoom() });
+  }
+
+  private broadcastPermissions() {
+    this.broadcast({ type: "permissions", permissions: this.getPermissions() });
+  }
+
   protected broadcastPlanning() {
     this.broadcast({
       type: "planning",
@@ -2275,6 +2184,16 @@ export class AgentRoomCore {
 
   protected send(socket: RoomSocket, message: ServerMessage) {
     socket.send(JSON.stringify(message));
+  }
+}
+
+function storedActor(json: string | null) {
+  return json ? actorSchema.parse(JSON.parse(json)) : undefined;
+}
+
+function requireMaintainer(participant: SocketAttachment["participant"], action: string) {
+  if (participant.role !== "maintainer") {
+    throw new Error(`Only maintainers can ${action}`);
   }
 }
 

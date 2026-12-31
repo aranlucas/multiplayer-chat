@@ -17,68 +17,46 @@ export class AgentRoom extends DurableObject<WorkerEnv> {
         }),
     });
   }
-  initialize(
-    ...args: Parameters<AgentRoomCore["initialize"]>
-  ): ReturnType<AgentRoomCore["initialize"]> {
+  initialize(...args: Parameters<AgentRoomCore["initialize"]>) {
     return this.core.initialize(...args);
   }
-  create(...args: Parameters<AgentRoomCore["create"]>): ReturnType<AgentRoomCore["create"]> {
+  create(...args: Parameters<AgentRoomCore["create"]>) {
     return this.core.create(...args);
   }
-  allowsOrigin(
-    ...args: Parameters<AgentRoomCore["allowsOrigin"]>
-  ): ReturnType<AgentRoomCore["allowsOrigin"]> {
+  allowsOrigin(...args: Parameters<AgentRoomCore["allowsOrigin"]>) {
     return this.core.allowsOrigin(...args);
   }
-  createPullRequest(
-    ...args: Parameters<AgentRoomCore["createPullRequest"]>
-  ): ReturnType<AgentRoomCore["createPullRequest"]> {
+  createPullRequest(...args: Parameters<AgentRoomCore["createPullRequest"]>) {
     return this.core.createPullRequest(...args);
   }
-  recordDeployment(
-    ...args: Parameters<AgentRoomCore["recordDeployment"]>
-  ): ReturnType<AgentRoomCore["recordDeployment"]> {
+  recordDeployment(...args: Parameters<AgentRoomCore["recordDeployment"]>) {
     return this.core.recordDeployment(...args);
   }
-  createLocalPreview(
-    ...args: Parameters<AgentRoomCore["createLocalPreview"]>
-  ): ReturnType<AgentRoomCore["createLocalPreview"]> {
+  createLocalPreview(...args: Parameters<AgentRoomCore["createLocalPreview"]>) {
     return this.core.createLocalPreview(...args);
   }
-  createHandoff(
-    ...args: Parameters<AgentRoomCore["createHandoff"]>
-  ): ReturnType<AgentRoomCore["createHandoff"]> {
+  createHandoff(...args: Parameters<AgentRoomCore["createHandoff"]>) {
     return this.core.createHandoff(...args);
   }
-  redeemHandoff(
-    ...args: Parameters<AgentRoomCore["redeemHandoff"]>
-  ): ReturnType<AgentRoomCore["redeemHandoff"]> {
+  redeemHandoff(...args: Parameters<AgentRoomCore["redeemHandoff"]>) {
     return this.core.redeemHandoff(...args);
   }
-  activateRevision(
-    ...args: Parameters<AgentRoomCore["activateRevision"]>
-  ): ReturnType<AgentRoomCore["activateRevision"]> {
+  activateRevision(...args: Parameters<AgentRoomCore["activateRevision"]>) {
     return this.core.activateRevision(...args);
   }
-  alarm(...args: Parameters<AgentRoomCore["alarm"]>): ReturnType<AgentRoomCore["alarm"]> {
+  alarm(...args: Parameters<AgentRoomCore["alarm"]>) {
     return this.core.alarm(...args);
   }
-  fetch(...args: Parameters<AgentRoomCore["fetch"]>): ReturnType<AgentRoomCore["fetch"]> {
+  fetch(...args: Parameters<AgentRoomCore["fetch"]>) {
     return this.core.fetch(...args);
   }
-  webSocketMessage(
-    ...args: Parameters<AgentRoomCore["webSocketMessage"]>
-  ): ReturnType<AgentRoomCore["webSocketMessage"]> {
+  webSocketMessage(...args: Parameters<AgentRoomCore["webSocketMessage"]>) {
     return this.core.webSocketMessage(...args);
   }
-  webSocketClose(
-    ...args: Parameters<AgentRoomCore["webSocketClose"]>
-  ): ReturnType<AgentRoomCore["webSocketClose"]> {
+  webSocketClose(...args: Parameters<AgentRoomCore["webSocketClose"]>) {
     return this.core.webSocketClose(...args);
   }
-  webSocketError(
-    ...args: Parameters<AgentRoomCore["webSocketError"]>
-  ): ReturnType<AgentRoomCore["webSocketError"]> {
+  webSocketError(...args: Parameters<AgentRoomCore["webSocketError"]>) {
     return this.core.webSocketError(...args);
   }
 }
