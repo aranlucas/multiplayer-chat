@@ -8,11 +8,11 @@ export interface WorkspaceChange {
   executable?: boolean;
 }
 
-export const MAX_WORKSPACE_CHANGES = 500;
+const MAX_WORKSPACE_CHANGES = 500;
 
 export const MAX_WORKSPACE_FILE_BYTES = 500_000;
 
-export const MAX_WORKSPACE_CHANGE_BYTES = 1_500_000;
+const MAX_WORKSPACE_CHANGE_BYTES = 1_500_000;
 
 const workspaceChangeSchema = z.object({
   path: z

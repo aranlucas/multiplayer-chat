@@ -3,7 +3,7 @@ import type { RepositoryWorkspace } from "./workspace";
 
 export type SimulatedWorkspace = Pick<RepositoryWorkspace, "ensureReady" | "search" | "diff">;
 
-export interface SimulatedQueueItem {
+interface SimulatedQueueItem {
   eventID: string;
   text: string;
 }

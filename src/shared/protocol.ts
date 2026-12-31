@@ -25,8 +25,6 @@ export type DeliveryMode = "steer" | "queue";
 
 export const deploymentStatusSchema = z.enum(["waiting", "building", "ready", "failed"]);
 
-export type DeploymentStatus = z.infer<typeof deploymentStatusSchema>;
-
 export type RoomRevision = z.infer<typeof revisionSchema>;
 
 export type RoomInfo = z.infer<typeof roomSchema>;
@@ -62,10 +60,6 @@ export type PermissionRequest = z.infer<typeof permissionSchema>;
 export type QueuedPrompt = RoomSnapshot["queue"][number];
 
 export type ImplementationBrief = z.infer<typeof briefSchema>;
-
-export type BriefReview = ImplementationBrief["review"];
-
-export type BriefReviewStatus = BriefReview["status"];
 
 export type BriefReviewComment = ImplementationBrief["reviewComments"][number];
 

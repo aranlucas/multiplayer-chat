@@ -283,13 +283,17 @@ app.post("/api/rooms/:room/pull-requests", async (context) => {
 });
 
 app.on(
-  "POST",
+  ["OPTIONS", "POST"],
   [
     "/api/rooms/:room/handoffs",
     "/api/rooms/:room/handoffs/redeem",
     "/api/rooms/:room/revisions/activate",
   ],
   async (context, next) => {
+    if (context.req.method === "OPTIONS") {
+      return handoffPreflight(context.req.raw, context.req.param("room"), context.env);
+    }
+
     const roomID = safeRoomID(context.req.param("room"));
 
     if (!(await handoffOriginAllowed(context.req.raw, roomID, context.env))) {
@@ -305,10 +309,6 @@ app.on(
     context.set("handoffSub", viewer?.sub);
     await next();
   },
-);
-
-app.options("/api/rooms/:room/handoffs", (context) =>
-  handoffPreflight(context.req.raw, context.req.param("room"), context.env),
 );
 
 app.post("/api/rooms/:room/handoffs", async (context) => {
@@ -344,10 +344,6 @@ app.post("/api/rooms/:room/handoffs", async (context) => {
   }
 });
 
-app.options("/api/rooms/:room/handoffs/redeem", (context) =>
-  handoffPreflight(context.req.raw, context.req.param("room"), context.env),
-);
-
 app.post("/api/rooms/:room/handoffs/redeem", async (context) => {
   const roomID = safeRoomID(context.req.param("room"));
 
@@ -382,10 +378,6 @@ app.post("/api/rooms/:room/handoffs/redeem", async (context) => {
     return handoffCors(context.req.raw, context.json({ error: errorMessage(error) }, 400));
   }
 });
-
-app.options("/api/rooms/:room/revisions/activate", (context) =>
-  handoffPreflight(context.req.raw, context.req.param("room"), context.env),
-);
 
 app.post("/api/rooms/:room/revisions/activate", async (context) => {
   const roomID = safeRoomID(context.req.param("room"));
