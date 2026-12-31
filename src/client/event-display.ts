@@ -3,7 +3,7 @@ import { jsonRecord, type JsonRecord, type JsonValue } from "../shared/json-valu
 import { textValue } from "../shared/text-value";
 import type { TimelineEvent } from "../shared/protocol";
 
-export interface QuestionOption {
+interface QuestionOption {
   value: string;
   label: string;
   description?: string;
@@ -263,41 +263,37 @@ export function displayEvent(event: TimelineEvent): DisplayEvent {
       };
     }
 
-    if (type === "session.tool.called") {
+    if (
+      type === "session.tool.called" ||
+      type === "session.tool.success" ||
+      type === "session.tool.failed"
+    ) {
       const tool = textValue(data.tool ?? data.name ?? "tool call");
 
-      return {
+      const call = {
         type: "tool",
         title: displayToolName(tool),
-        detail: summarizeToolInput(tool, data.input),
         command: bashCommand(tool, data.input),
-        status: "running",
-      };
-    }
+      } as const;
 
-    if (type === "session.tool.success") {
-      const tool = textValue(data.tool ?? data.name ?? "tool call");
+      if (type === "session.tool.failed") {
+        return {
+          ...call,
+          detail: stringifyToolInput(data.error) || "Tool failed",
+          status: "failed",
+        };
+      }
 
-      return {
-        type: "tool",
-        title: displayToolName(tool),
-        detail: summarizeToolInput(tool, data.input) || "Completed",
-        output: textFromContent(data.content),
-        command: bashCommand(tool, data.input),
-        status: "completed",
-      };
-    }
+      const detail = summarizeToolInput(tool, data.input);
 
-    if (type === "session.tool.failed") {
-      const tool = textValue(data.tool ?? data.name ?? "tool call");
-
-      return {
-        type: "tool",
-        title: displayToolName(tool),
-        detail: stringifyToolInput(data.error) || "Tool failed",
-        command: bashCommand(tool, data.input),
-        status: "failed",
-      };
+      return type === "session.tool.called"
+        ? { ...call, detail, status: "running" }
+        : {
+            ...call,
+            detail: detail || "Completed",
+            output: textFromContent(data.content),
+            status: "completed",
+          };
     }
 
     const readable = type.replace(/^session\./, "").replaceAll(".", " ");
