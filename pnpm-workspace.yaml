@@ -13,6 +13,17 @@ allowBuilds:
 minimumReleaseAge: 0
 
 overrides:
+  # OpenCode pins glob 13 and minimatch 10. Limit the updates to these callers.
+  "@npmcli/arborist@9.4.0>minimatch": "11.0.33"
+  "@npmcli/map-workspaces@5.0.3>glob": "15.0.20"
+  "@npmcli/map-workspaces@5.0.3>minimatch": "11.0.33"
+  "@npmcli/package-json@7.0.5>glob": "15.0.20"
+  "@opencode/util@2.7.0>glob": "15.0.20"
+  "@opencode/util@2.7.0>minimatch": "11.0.33"
+  "@tufjs/models@4.1.0>minimatch": "11.0.33"
+  "cacache@20.0.4>glob": "15.0.20"
+  "ignore-walk@8.0.0>minimatch": "11.0.33"
+
   "@ai-sdk/provider-utils@>=4.0.0 <4.0.33": "4.0.33"
   "cross-spawn@>=7.0.0 <7.1.1": "^7.1.1"
   "undici@>=7.0.0 <7.29.1": "7.29.1"
