@@ -384,6 +384,21 @@ export class AgentRoomCore {
       this.runner = new EmbeddedOpenCodeRunner(host.then(openCodeHost), this.workspace, shell);
     } else {
       migrateRoomSchema(ctx.storage.sql);
+      this.endInterruptedSimulation();
+    }
+  }
+
+  /**
+   * A simulated turn lives in memory only, so one still marked as running ended with the previous
+   * process. Live turns are left alone: OpenCode resumes them itself when its host starts again.
+   */
+  private endInterruptedSimulation() {
+    if (this.getRoomOrNull()?.agentStatus === "running") {
+      this.setRoomStatus("error");
+      this.recordEvent("system", {
+        type: "runner_error",
+        text: "The agent stopped because the room restarted. Send a prompt to continue.",
+      });
     }
   }
 
@@ -1023,9 +1038,17 @@ export class AgentRoomCore {
       const message = parseClientMessage(received);
       await this.handleClientMessage(socket, attachment.participant, message);
     } catch (error) {
+      // A Zod error's own message is its issue list as JSON, which nobody in the room can read.
+      const text =
+        error instanceof z.ZodError
+          ? error.issues[0]?.message
+          : error instanceof Error
+            ? error.message
+            : undefined;
+
       this.send(socket, {
         type: "error",
-        message: error instanceof Error ? error.message : "Invalid message",
+        message: text ?? "Invalid message",
         requestID,
       });
     }

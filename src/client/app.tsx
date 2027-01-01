@@ -7,6 +7,7 @@ import { useState } from "react";
 import { useRoom, type RoomState } from "./use-room";
 import { useGitHub } from "./use-github";
 import { rowContaining, storedEventID } from "./coalesce-events";
+import { useBriefForm } from "./use-brief-form";
 import { useDecisionForm } from "./use-decision-form";
 import { useStartThread } from "./use-start-thread";
 import { signOut, type RelayBootstrap } from "./room-bootstrap";
@@ -111,6 +112,8 @@ function RoomSession({
     handedOff: bootstrap.resumeState !== undefined,
   });
 
+  const briefForm = useBriefForm(state.brief, actions.updateBrief);
+
   const decisionForm = useDecisionForm(
     actions.createDecision,
     storedEventID(state.events, selectedID),
@@ -149,8 +152,8 @@ function RoomSession({
     brief: state.brief,
     decisions: state.decisions,
     canEdit: canManage,
+    briefForm,
     decisionForm,
-    onUpdate: actions.updateBrief,
     onStartReview: actions.startBriefReview,
     onReviewComment: actions.commentOnBrief,
     onResolveReview: actions.resolveBriefReview,

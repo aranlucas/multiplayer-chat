@@ -170,7 +170,7 @@ function planningTextSchema(label: string, maximum: number, required = false) {
 function planningListSchema(label: string) {
   return z
     .array(planningTextSchema(label, 1_000, true), { error: `Brief ${label} are invalid` })
-    .max(30, `Brief ${label} are invalid`);
+    .max(30, `Brief ${label} must be no more than 30 items`);
 }
 
 const answerSchema = z

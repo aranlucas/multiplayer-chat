@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { ImplementationBrief as Brief, PermissionRequest } from "@/shared/protocol";
+import { briefForm } from "@test/client/fixtures/brief-form";
 import { decisionForm } from "@test/client/fixtures/decision-form";
 import { CollaborationRail } from "@/client/components/collaboration-rail";
 
@@ -39,7 +40,7 @@ describe("CollaborationRail", () => {
           canEdit: true,
           decisionForm,
           onSelectEvent: () => {},
-          onUpdate: () => true,
+          briefForm,
           onStartReview: () => true,
           onReviewComment: () => true,
           onResolveReview: () => true,
