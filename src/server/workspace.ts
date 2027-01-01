@@ -202,6 +202,19 @@ export class RepositoryWorkspace {
   }
 
   writeFile(path: string, content: string) {
+    // A path that is both a file and a directory could not be mounted or published again.
+    const others = this.files().filter((file) => file.path !== path);
+
+    if (path === "." || others.some((file) => file.path.startsWith(`${path}/`))) {
+      throw new Error(`${path} is a directory`);
+    }
+
+    const parent = others.find((file) => path.startsWith(`${file.path}/`));
+
+    if (parent) {
+      throw new Error(`${parent.path} is a file, not a directory`);
+    }
+
     this.saveChanges([{ path, content, executable: this.change(path)?.executable === 1 }]);
   }
 

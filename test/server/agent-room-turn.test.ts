@@ -5,7 +5,7 @@ import type {
   EmbeddedTurnResult,
   NativeRunnerEvent,
 } from "@/server/embedded-opencode";
-import { roomContext, simulationEnv } from "@test/server/fixtures/room";
+import { roomContext, simulationEnv, TestRoom } from "@test/server/fixtures/room";
 
 const execution = {
   turn: vi.fn<EmbeddedOpenCodeRunner["turn"]>(),
@@ -72,6 +72,7 @@ async function createRoom(mode: "live" | "simulation" = "live") {
   await Promise.all(pending);
 
   return {
+    context,
     database,
     messages,
     room,
@@ -534,4 +535,39 @@ it("does not count a rejected or unchanged save", async () => {
     "Invalid changed file content",
   );
   expect((await fixture.snapshot()).room.workspaceRevision).toBe(1);
+});
+
+it.each(["live", "simulation"] as const)(
+  "stops showing a %s turn as running after a restart ended it",
+  async (mode) => {
+    const fixture = await createRoom(mode);
+    // The process went away mid-turn: only what is stored remains.
+    fixture.database.sql.exec("UPDATE relay_room SET agent_status = 'running'");
+
+    const restarted = new TestRoom(
+      fixture.context,
+      { ...simulationEnv, OPENCODE_MODE: mode },
+      mode === "live" ? { runner: execution } : {},
+    );
+
+    expect(restarted.info().agentStatus).toBe("error");
+    expect((await fixture.snapshot()).events.at(-1)?.payload.text).toMatch(/restarted/);
+  },
+);
+
+it("explains a refused message in words", async () => {
+  const fixture = await createRoom();
+  await fixture.send({
+    type: "brief.update",
+    objective: "Ship",
+    constraints: Array.from({ length: 31 }, (_, index) => `Constraint ${index}`),
+    validation: [],
+    requestID: "brief",
+  });
+
+  expect(fixture.messages.at(-1)).toEqual({
+    type: "error",
+    message: "Brief constraints must be no more than 30 items",
+    requestID: "brief",
+  });
 });

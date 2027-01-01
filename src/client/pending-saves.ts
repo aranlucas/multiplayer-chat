@@ -12,10 +12,9 @@ interface PendingSave {
 const ANSWER_TIMEOUT_MS = 10_000;
 
 const DROPPED =
-  "The connection dropped before this was confirmed. Check the list below before recording it again.";
+  "The connection dropped before this was confirmed. Check the room before saving it again.";
 
-const UNANSWERED =
-  "The room has not confirmed this yet. Check the list below before recording it again.";
+const UNANSWERED = "The room has not confirmed this yet. Check the room before saving it again.";
 
 /** Requests whose sender waits for the room's own answer: being sent is not being saved. */
 export function createPendingSaves() {

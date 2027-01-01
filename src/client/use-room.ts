@@ -23,8 +23,16 @@ import type {
 } from "../shared/protocol";
 import { coalesceTimelineEvents, snapshotRows, type RoomEvent } from "./coalesce-events";
 import { createPendingSaves, type SaveOutcome } from "./pending-saves";
+import type { BriefUpdate } from "./use-brief-form";
 
 export type NewDecision = Pick<RoomDecision, "text" | "rationale" | "sourceEventID">;
+
+/** Sent from a form that stays open until the room answers. */
+type FormMessage = Extract<ClientMessage, FormMessageType>;
+
+interface FormMessageType {
+  type: "brief.update" | "decision.create";
+}
 
 export interface RoomState {
   room?: RoomInfo;
@@ -307,6 +315,23 @@ export function useRoom(
     [transmit],
   );
 
+  const save = useCallback(
+    (message: FormMessage, report: (outcome: SaveOutcome) => void) => {
+      const requestID = crypto.randomUUID();
+
+      // Waiting starts first: sending can already reveal that the connection is gone.
+      saves.expect(requestID, report);
+
+      if (!transmit({ ...message, requestID })) {
+        saves.settle(requestID, {
+          saved: false,
+          reason: "The room is reconnecting. This was not sent; save it again in a moment.",
+        });
+      }
+    },
+    [saves, transmit],
+  );
+
   const actions = useMemo(
     () => ({
       prompt(this: void, text: string, delivery: DeliveryMode) {
@@ -367,28 +392,11 @@ export function useRoom(
           requestID: crypto.randomUUID(),
         });
       },
-      updateBrief(
-        this: void,
-        brief: Pick<ImplementationBrief, "objective" | "constraints" | "validation">,
-      ) {
-        return send({
-          type: "brief.update",
-          ...brief,
-          requestID: crypto.randomUUID(),
-        });
+      updateBrief(this: void, brief: BriefUpdate, report: (outcome: SaveOutcome) => void) {
+        save({ type: "brief.update", ...brief }, report);
       },
       createDecision(this: void, decision: NewDecision, report: (outcome: SaveOutcome) => void) {
-        const requestID = crypto.randomUUID();
-
-        // Waiting starts first: sending can already reveal that the connection is gone.
-        saves.expect(requestID, report);
-
-        if (!transmit({ type: "decision.create", ...decision, requestID })) {
-          saves.settle(requestID, {
-            saved: false,
-            reason: "The room is reconnecting. This was not sent; record it again in a moment.",
-          });
-        }
+        save({ type: "decision.create", ...decision }, report);
       },
       startBriefReview(this: void) {
         return send({
@@ -412,7 +420,7 @@ export function useRoom(
         });
       },
     }),
-    [saves, send, transmit],
+    [save, send],
   );
 
   return { state, actions };

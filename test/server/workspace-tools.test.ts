@@ -83,6 +83,27 @@ describe("workspace tools", () => {
     );
   });
 
+  it.each([
+    [".", "is a directory"],
+    ["src", "is a directory"],
+    ["README.md/notes.md", "README.md is a file"],
+  ])(
+    "refuses to write a file at %s, which would break every later command",
+    async (path, reason) => {
+      await expect(call("write", { path, content: "x" })).rejects.toThrow(reason);
+
+      expect(workspace.changes()).toEqual([]);
+      expect(await call("shell", { command: "cat src/app.ts" })).toContain("const Room = 1;");
+    },
+  );
+
+  it("writes a file where a directory was removed", async () => {
+    await call("shell", { command: "rm -r src" });
+    await call("write", { path: "src", content: "x" });
+
+    expect(await call("shell", { command: "cat src" })).toContain("x");
+  });
+
   it("refuses an oversized file and keeps earlier edits", async () => {
     await call("write", { path: "notes.md", content: "kept" });
     await expect(call("write", { path: "big.txt", content: "x".repeat(500_001) })).rejects.toThrow(

@@ -18,6 +18,8 @@ import { emptyBrief, idleRoom } from "@test/client/fixtures/room";
 
 type DecisionMessage = Extract<ClientMessage, { type: "decision.create" }>;
 
+type BriefMessage = Extract<ClientMessage, { type: "brief.update" }>;
+
 const maya: Participant = {
   id: "guest:maya",
   name: "Maya",
@@ -36,6 +38,8 @@ class FakeSocket extends EventTarget {
 
   readonly sent: DecisionMessage[] = [];
 
+  readonly briefs: BriefMessage[] = [];
+
   constructor() {
     super();
     sockets.push(this);
@@ -46,6 +50,8 @@ class FakeSocket extends EventTarget {
 
     if (message.type === "decision.create") {
       this.sent.push(message);
+    } else if (message.type === "brief.update") {
+      this.briefs.push(message);
     }
   }
 
@@ -363,6 +369,58 @@ describe("a decision being saved", () => {
     socket.receive({ type: "error", message: "No", requestID: socket.sent[0].requestID });
 
     expect(typed()).toEqual(kept);
+  });
+});
+
+function editBrief(panel: ReturnType<typeof region>, text: string) {
+  fireEvent.click(panel.getByRole("button", { name: "Edit implementation brief" }));
+  fireEvent.change(panel.getByRole("textbox", { name: /^Constraints/ }), {
+    target: { value: text },
+  });
+}
+
+const saveBrief = () => fireEvent.click(rail().getByRole("button", { name: "Save brief" }));
+
+describe("a brief being edited", () => {
+  it("stays open with its text until the room accepts it", () => {
+    const socket = join();
+    editBrief(rail(), "Keep the protocol compatible");
+    saveBrief();
+    socket.receive({
+      type: "error",
+      message: "Brief constraints are invalid",
+      requestID: socket.briefs[0].requestID,
+    });
+
+    expect(field(/^Constraints/)?.value).toBe("Keep the protocol compatible");
+    expect(alerts()).toEqual(["Brief constraints are invalid"]);
+
+    saveBrief();
+    socket.receive({ type: "ack", requestID: socket.briefs[1].requestID });
+    expect(field(/^Constraints/)).toBeNull();
+    expect(alerts()).toEqual([]);
+  });
+
+  it("keeps its text when the connection drops before the answer", () => {
+    const socket = join();
+    editBrief(rail(), "Keep the protocol compatible");
+    saveBrief();
+    act(() => socket.close());
+
+    expect(field(/^Constraints/)?.value).toBe("Keep the protocol compatible");
+    expect(rail().getByRole("alert").textContent).toMatch(/connection dropped/i);
+  });
+
+  it("survives a look at the conversation on a phone", () => {
+    join();
+    fireEvent.click(tabs().getByRole("button", { name: /Brief/ }));
+    editBrief(phoneBrief(), "Keep the protocol compatible");
+    fireEvent.click(tabs().getByRole("button", { name: /Transcript|Chat|Room/ }));
+    fireEvent.click(tabs().getByRole("button", { name: /Brief/ }));
+
+    expect(
+      phoneBrief().getByRole<HTMLTextAreaElement>("textbox", { name: /^Constraints/ }).value,
+    ).toBe("Keep the protocol compatible");
   });
 });
 

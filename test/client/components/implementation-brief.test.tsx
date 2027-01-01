@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { ImplementationBrief as Brief } from "@/shared/protocol";
+import { briefForm } from "@test/client/fixtures/brief-form";
 import { decisionForm } from "@test/client/fixtures/decision-form";
 import { ImplementationBrief } from "@/client/components/implementation-brief";
 
@@ -17,7 +18,7 @@ function render(input: Brief, canEdit = true) {
       brief={input}
       decisions={[]}
       canEdit={canEdit}
-      onUpdate={() => true}
+      briefForm={briefForm}
       decisionForm={decisionForm}
       onStartReview={() => true}
       onReviewComment={() => true}

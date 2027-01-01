@@ -12,6 +12,7 @@ import {
   X,
 } from "lucide-react";
 import { useState, type FormEvent } from "react";
+import type { BriefForm } from "../use-brief-form";
 import type { DecisionForm } from "../use-decision-form";
 import type { ImplementationBrief as Brief, RoomDecision } from "../../shared/protocol";
 import { formatTime } from "../event-display";
@@ -31,9 +32,9 @@ export interface ImplementationBriefProps {
   brief: Brief;
   decisions: RoomDecision[];
   canEdit: boolean;
+  briefForm: BriefForm;
   decisionForm: DecisionForm;
   onSelectEvent?: (id: string) => void;
-  onUpdate: (brief: Pick<Brief, "objective" | "constraints" | "validation">) => boolean;
   onStartReview: () => boolean;
   onReviewComment: (text: string) => boolean;
   onResolveReview: (outcome: "approved" | "changes_requested", comment?: string) => boolean;
@@ -44,38 +45,17 @@ export function ImplementationBrief({
   brief,
   decisions,
   canEdit,
+  briefForm,
   decisionForm,
   onSelectEvent,
-  onUpdate,
   onStartReview,
   onReviewComment,
   onResolveReview,
   mobile = false,
 }: ImplementationBriefProps) {
-  const [editing, setEditing] = useState(false);
-  const [objective, setObjective] = useState(brief.objective);
-  const [constraints, setConstraints] = useState(() => brief.constraints.join("\n"));
-  const [validation, setValidation] = useState(() => brief.validation.join("\n"));
-
-  function beginEditing() {
-    setObjective(brief.objective);
-    setConstraints(brief.constraints.join("\n"));
-    setValidation(brief.validation.join("\n"));
-    setEditing(true);
-  }
-
   function saveBrief(event: FormEvent) {
     event.preventDefault();
-
-    if (
-      onUpdate({
-        objective: objective.trim(),
-        constraints: lines(constraints),
-        validation: lines(validation),
-      })
-    ) {
-      setEditing(false);
-    }
+    briefForm.save();
   }
 
   return (
@@ -86,11 +66,11 @@ export function ImplementationBrief({
         <h2>
           Implementation brief <span>{decisions.length}</span>
         </h2>
-        {canEdit && !editing ? (
+        {canEdit && !briefForm.open ? (
           <button
             type="button"
             className="brief-icon-button"
-            onClick={beginEditing}
+            onClick={briefForm.start}
             aria-label="Edit implementation brief"
             title="Edit implementation brief"
           >
@@ -99,13 +79,14 @@ export function ImplementationBrief({
         ) : null}
       </div>
 
-      {editing ? (
+      {briefForm.open ? (
         <form className="brief-form" onSubmit={saveBrief}>
           <label>
             Objective
             <textarea
-              value={objective}
-              onChange={(event) => setObjective(event.target.value)}
+              value={briefForm.objective}
+              onChange={(event) => briefForm.write({ objective: event.target.value })}
+              readOnly={briefForm.saving}
               maxLength={4_000}
               placeholder="What should this room accomplish?"
             />
@@ -113,24 +94,33 @@ export function ImplementationBrief({
           <label>
             Constraints <small>One per line</small>
             <textarea
-              value={constraints}
-              onChange={(event) => setConstraints(event.target.value)}
+              value={briefForm.constraints}
+              onChange={(event) => briefForm.write({ constraints: event.target.value })}
+              readOnly={briefForm.saving}
               placeholder="Preserve backwards compatibility"
             />
           </label>
           <label>
             Validation <small>One check per line</small>
             <textarea
-              value={validation}
-              onChange={(event) => setValidation(event.target.value)}
+              value={briefForm.validation}
+              onChange={(event) => briefForm.write({ validation: event.target.value })}
+              readOnly={briefForm.saving}
               placeholder="Reconnect test passes"
             />
           </label>
+          {briefForm.error ? (
+            <span className="review-error" role="alert">
+              {briefForm.error}
+            </span>
+          ) : null}
           <div className="brief-form-actions">
-            <button type="button" onClick={() => setEditing(false)}>
+            <button type="button" onClick={briefForm.cancel} disabled={briefForm.saving}>
               Cancel
             </button>
-            <button type="submit">Save brief</button>
+            <button type="submit" disabled={briefForm.saving}>
+              {briefForm.saving ? "Saving…" : "Save brief"}
+            </button>
           </div>
         </form>
       ) : (
@@ -474,11 +464,4 @@ function BriefList({ title, items, checks = false }: BriefListProps) {
       </ul>
     </div>
   );
-}
-
-function lines(value: string) {
-  return value
-    .split("\n")
-    .map((item) => item.trim())
-    .filter(Boolean);
 }
