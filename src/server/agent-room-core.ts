@@ -363,7 +363,7 @@ export class AgentRoomCore {
 
     if (dependencies.runner) {
       this.runner = dependencies.runner;
-      this.openRoom();
+      migrateRoomSchema(ctx.storage.sql);
     } else if (env.OPENCODE_MODE === "live") {
       const shell = new WorkspaceShell(this.workspace);
       const hiddenRelayTables = hideRelayTablesForOpenCodeBootstrap(ctx.storage.sql);
@@ -377,20 +377,22 @@ export class AgentRoomCore {
           return await dependencies.createHost(shell, this.workspace);
         } finally {
           restoreRelayTables(ctx.storage.sql, hiddenRelayTables);
-          this.openRoom();
+          migrateRoomSchema(ctx.storage.sql);
         }
       });
 
       this.runner = new EmbeddedOpenCodeRunner(host.then(openCodeHost), this.workspace, shell);
     } else {
-      this.openRoom();
+      migrateRoomSchema(ctx.storage.sql);
+      this.endInterruptedSimulation();
     }
   }
 
-  private openRoom() {
-    migrateRoomSchema(this.ctx.storage.sql);
-
-    // A turn lives in memory only, so one still marked as running ended with the previous process.
+  /**
+   * A simulated turn lives in memory only, so one still marked as running ended with the previous
+   * process. Live turns are left alone: OpenCode resumes them itself when its host starts again.
+   */
+  private endInterruptedSimulation() {
     if (this.getRoomOrNull()?.agentStatus === "running") {
       this.setRoomStatus("error");
       this.recordEvent("system", {

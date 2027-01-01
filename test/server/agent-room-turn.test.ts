@@ -537,23 +537,30 @@ it("does not count a rejected or unchanged save", async () => {
   expect((await fixture.snapshot()).room.workspaceRevision).toBe(1);
 });
 
-it.each(["live", "simulation"] as const)(
-  "stops showing a %s turn as running after a restart ended it",
-  async (mode) => {
-    const fixture = await createRoom(mode);
-    // The process went away mid-turn: only what is stored remains.
-    fixture.database.sql.exec("UPDATE relay_room SET agent_status = 'running'");
+it("stops showing a simulated turn as running after a restart ended it", async () => {
+  const fixture = await createRoom("simulation");
+  // The process went away mid-turn: only what is stored remains.
+  fixture.database.sql.exec("UPDATE relay_room SET agent_status = 'running'");
 
-    const restarted = new TestRoom(
-      fixture.context,
-      { ...simulationEnv, OPENCODE_MODE: mode },
-      mode === "live" ? { runner: execution } : {},
-    );
+  const restarted = new TestRoom(fixture.context);
 
-    expect(restarted.info().agentStatus).toBe("error");
-    expect((await fixture.snapshot()).events.at(-1)?.payload.text).toMatch(/restarted/);
-  },
-);
+  expect(restarted.info().agentStatus).toBe("error");
+  expect((await fixture.snapshot()).events.at(-1)?.payload.text).toMatch(/restarted/);
+});
+
+it("keeps a live turn running after a restart, because OpenCode resumes it", async () => {
+  const fixture = await createRoom("live");
+  fixture.database.sql.exec("UPDATE relay_room SET agent_status = 'running'");
+
+  const restarted = new TestRoom(
+    fixture.context,
+    { ...simulationEnv, OPENCODE_MODE: "live" },
+    { runner: execution },
+  );
+
+  // Pausing is only offered while the room shows a running agent.
+  expect(restarted.info().agentStatus).toBe("running");
+});
 
 it("explains a refused message in words", async () => {
   const fixture = await createRoom();
