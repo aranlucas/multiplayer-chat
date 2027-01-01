@@ -13,6 +13,10 @@ allowBuilds:
 minimumReleaseAge: 0
 
 overrides:
+  # Keep both npm installer paths on tar 8. Only pacote still needs a stream adapter.
+  "@npmcli/run-script@10.0.4>node-gyp": "13.2.0"
+  "pacote@21.5.1>tar": "8.2.4"
+
   # OpenCode pins glob 13 and minimatch 10. Limit the updates to these callers.
   "@npmcli/arborist@9.4.0>minimatch": "11.0.33"
   "@npmcli/map-workspaces@5.0.3>glob": "15.0.20"
@@ -37,3 +41,7 @@ minimumReleaseAgeExclude:
   - "ai"
   - "js-yaml@3.15.2"
 pmOnFail: ignore
+
+# Bridge tar 8’s Web stream and async extraction to pacote’s Node streams.
+patchedDependencies:
+  "pacote@21.5.1": patches/pacote@21.5.1.patch
